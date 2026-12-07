@@ -44,12 +44,18 @@ Future<List<String>> discoverTvs() async => [
 /// silently run over mobile data -- Dart has no `Network.bindSocket`
 /// equivalent, so this port uses sockets bound to the interface address
 /// instead (degraded, not fatal: see spec §1.3/§4).
-Future<List<FoundTv>> discoverTvsDetailed() async {
+///
+/// [skipCellular] leaves out mobile-data interfaces and returns at once when
+/// nothing else is left, for the background search that must never run over
+/// mobile data. The discovery the user starts from setup keeps every
+/// interface.
+Future<List<FoundTv>> discoverTvsDetailed({bool skipCellular = false}) async {
   final results = <String>{};
   final locations = <String, String>{};
   try {
     // One lookup serves both the primary pick and the hotspot subnets.
-    final interfaces = await _interfaces();
+    final interfaces = await _interfaces(skipCellular: skipCellular);
+    if (skipCellular && interfaces.isEmpty) return const [];
     final primary = _localIPv4(interfaces);
     final extra = _siteLocalAddresses(interfaces)
         .where((a) => primary == null || _subnetOf(a) != _subnetOf(primary))
@@ -261,16 +267,29 @@ Future<void> _portScan(String localIp, Set<String> results) async {
   }
 }
 
-Future<List<NetworkInterface>> _interfaces() async {
+/// Android and iOS name the mobile-data interfaces after the modem driver.
+bool isCellularInterface(String name) =>
+    RegExp(r'^(rmnet|ccmni|pdp_ip)', caseSensitive: false).hasMatch(name);
+
+Future<List<NetworkInterface>> _interfaces({bool skipCellular = false}) async {
   try {
-    return await NetworkInterface.list(
+    final all = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
       includeLoopback: false,
     );
+    if (!skipCellular) return all;
+    return [
+      for (final i in all)
+        if (!isCellularInterface(i.name) && i.addresses.isNotEmpty) i,
+    ];
   } catch (_) {
     return const [];
   }
 }
+
+/// Whether the phone has anything but mobile data to search on.
+Future<bool> lanAvailable() async =>
+    (await _interfaces(skipCellular: true)).isNotEmpty;
 
 /// First non-loopback IPv4 address, preferring an interface that looks like
 /// Wi-Fi/Ethernet over one that could be cellular.

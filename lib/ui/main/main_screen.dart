@@ -315,6 +315,7 @@ class _MainScreenState extends State<MainScreen>
   // ---------------------------------------------------------------------
 
   Future<void> _openSettings() async {
+    _controller.suspendHeal();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SettingsScreen(client: _controller.client),
@@ -467,6 +468,7 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Future<void> _addTv() async {
+    _controller.suspendHeal();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => SetupScreen(client: _controller.client, addMode: true, backLabel: 'Remote'),

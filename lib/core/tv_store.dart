@@ -100,6 +100,10 @@ class TvStore {
   // screen and resumes when the phone locks and unlocks mid-pairing.
   static bool _adding = false;
 
+  /// True between [beginAdd] and its end; background writers to the entries
+  /// must stay out because the live prefs belong to a different TV then.
+  static bool get isAdding => _adding;
+
   /// Writes the live connection prefs into the active entry.
   static void syncFromLive(Prefs prefs) {
     if (_adding) return;
@@ -196,6 +200,10 @@ class TvStore {
             name: name.trim().isEmpty ? tv.name : name.trim(),
             ip: ip.trim().isEmpty ? tv.ip : ip.trim(),
             mac: mac.trim(),
+            // A typed address may point at another TV; the old fingerprint
+            // would let the search walk it back. It refills after the next
+            // registered connection.
+            udn: ip.trim().isEmpty || ip.trim() == tv.ip ? null : '',
           )
         else
           tv,
@@ -221,7 +229,7 @@ class TvStore {
   /// switch or an edit made while it ran wins. The live prefs follow only
   /// when this is the active TV.
   static bool healIp(Prefs prefs, String id, String fromIp, String toIp) {
-    if (toIp.isEmpty || toIp == fromIp) return false;
+    if (_adding || toIp.isEmpty || toIp == fromIp) return false;
     final tv = _find(prefs, id);
     if (tv == null) return false;
     final active = prefs.getString(_active) == id;
@@ -237,7 +245,7 @@ class TvStore {
   /// Stores the fingerprint of a TV that was saved without one; never
   /// replaces an existing one.
   static bool fillUdn(Prefs prefs, String id, String ip, String udn) {
-    if (udn.isEmpty) return false;
+    if (_adding || udn.isEmpty) return false;
     final tv = _find(prefs, id);
     if (tv == null) return false;
     final active = prefs.getString(_active) == id;

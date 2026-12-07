@@ -25,15 +25,31 @@ String? healTarget(String savedUdn, String savedIp, List<FoundTv> found) {
 /// permanent one: one at once the TV is found unreachable, then after each
 /// gap in [gapsMs], then no more until [reset].
 class HealBudget {
-  HealBudget({this.gapsMs = const [15000, 30000, 60000]});
+  HealBudget({
+    this.gapsMs = const [15000, 30000, 60000],
+    this.refillGapMs = 600000,
+  });
 
   final List<int> gapsMs;
+
+  /// Least time between two resets that [refill] allows.
+  final int refillGapMs;
   int _started = 0;
   int _notBefore = 0;
+  int _lastReset = 0;
 
   void reset(int now, {int firstDelayMs = 0}) {
     _started = 0;
     _notBefore = now + firstDelayMs;
+    _lastReset = now;
+  }
+
+  /// A good connection proves the TV is where it is saved, so a later move
+  /// deserves fresh sweeps. Rate-limited: a TV that keeps connecting and
+  /// dropping at its own address gets at most one budget per [refillGapMs],
+  /// not one per reconnect.
+  void refill(int now) {
+    if (now - _lastReset >= refillGapMs) reset(now);
   }
 
   bool tryStart(int now) {
@@ -54,14 +70,18 @@ class TvIpHeal {
     this.prefs, {
     Future<List<FoundTv>> Function()? discover,
     Future<String?> Function(String ip)? fingerprint,
+    Future<bool> Function()? hasLan,
     int Function()? now,
-  }) : _discover = discover ?? discoverTvsDetailed,
+  }) : _discover = discover ?? (() => discoverTvsDetailed(skipCellular: true)),
        _fingerprint = fingerprint ?? fingerprintTv,
+       // An injected discovery stands in for the whole network stack
+       _hasLan = hasLan ?? (discover == null ? lanAvailable : (() async => true)),
        _now = now ?? (() => DateTime.now().millisecondsSinceEpoch);
 
   final Prefs prefs;
   final Future<List<FoundTv>> Function() _discover;
   final Future<String?> Function(String ip) _fingerprint;
+  final Future<bool> Function() _hasLan;
   final int Function() _now;
 
   // A TV woken over the network needs a few seconds before it answers at all
@@ -70,18 +90,25 @@ class TvIpHeal {
 
   final _budget = HealBudget();
   int _generation = 0;
+  bool _active = false;
   bool _searching = false;
   bool _filling = false;
   final _fillTried = <String>{};
 
   void begin() {
     _generation++;
+    _active = true;
     _budget.reset(_now());
     _fillTried.clear();
   }
 
-  /// A result that arrives after this is dropped.
-  void end() => _generation++;
+  /// A result that arrives after this is dropped, and presence reports are
+  /// ignored until the next [begin]. The remote ends it before pushing
+  /// Settings or Add TV, which can leave the live prefs holding another TV.
+  void end() {
+    _generation++;
+    _active = false;
+  }
 
   /// A TV that wakes up may well have a new address, so the sweeps start over
   /// once it has had time to boot.
@@ -92,6 +119,7 @@ class TvIpHeal {
   /// socket and closes it again, so it is not a moved TV. [onMoved] runs after
   /// the saved address was changed.
   void onPresence(Presence p, {required bool neverOpened, required void Function() onMoved}) {
+    if (!_active) return;
     switch (p) {
       // A different LG TV at the old address would ask for pairing, which
       // also needs a search
@@ -100,6 +128,7 @@ class TvIpHeal {
       case PresenceNeedsPairing():
         unawaited(_search(requireKey: true, onMoved: onMoved));
       case PresenceReported():
+        _budget.refill(_now());
         unawaited(_fillUdn());
       case PresenceUnknown():
         break;
@@ -107,18 +136,25 @@ class TvIpHeal {
   }
 
   Future<void> _search({required bool requireKey, required void Function() onMoved}) async {
+    if (TvStore.isAdding) return;
     final tv = TvStore.active(prefs);
     final ip = prefs.tvIp;
     if (tv == null || ip.isEmpty || tv.udn.isEmpty) return;
     if (requireKey && (prefs.clientKey ?? '').isEmpty) return;
     if (_searching) return;
-    if (!_budget.tryStart(_now())) return;
     _searching = true;
     final gen = _generation;
     try {
+      // Checked before the budget is spent: sweeps used up on mobile data
+      // would be missing once Wi-Fi is back
+      if (!await _hasLan() || gen != _generation) return;
+      if (!_budget.tryStart(_now())) return;
       // A TV that answers at its saved address is where it was; the trouble
       // is something else
       if (sameUdn(await _fingerprint(ip), tv.udn)) return;
+      // The fingerprint takes up to a second, in which the app can have left
+      // the foreground
+      if (gen != _generation) return;
       final found = await _withUdns(await _discover());
       final target = healTarget(tv.udn, ip, found);
       if (target == null || gen != _generation) return;
@@ -143,6 +179,7 @@ class TvIpHeal {
   /// A TV saved without a fingerprint gets one once a registered connection
   /// proves which device is at its address.
   Future<void> _fillUdn() async {
+    if (TvStore.isAdding) return;
     final tv = TvStore.active(prefs);
     final ip = prefs.tvIp;
     if (tv == null || ip.isEmpty || tv.udn.isNotEmpty) return;

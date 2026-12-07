@@ -147,6 +147,82 @@ void main() {
     });
   });
 
+  group('during an add', () {
+    // SetupScreen.initState(addMode) clears the live prefs, pairing then
+    // writes the new TV's key and address while active_tv is still A.
+    test('nothing is written for the active TV once the live prefs hold the new one', () async {
+      final (p, a, b) = await _twoTvs();
+      TvStore.beginAdd(p);
+      addTearDown(() => TvStore.cancelAdd(p));
+      await p.setClientKey('key-new');
+      await p.setTvIp('10.0.0.9');
+      expect(TvStore.healIp(p, b.id, '10.0.0.9', '10.0.0.10'), isFalse);
+      expect(TvStore.fillUdn(p, a.id, '10.0.0.9', 'udn-new'), isFalse);
+      expect(TvStore.fillUdn(p, b.id, '10.0.0.9', 'udn-new'), isFalse);
+      expect(_tv(p, b.id).ip, '10.0.0.6');
+      expect(_tv(p, b.id).udn, 'udn-b');
+      expect(TvStore.list(p), hasLength(2));
+    });
+
+    test('a TV saved without a UDN does not take the new TV one', () async {
+      final p = await _prefs({'tv_ip': '10.0.0.5', 'client_key': 'k'});
+      final a = TvStore.list(p).single;
+      TvStore.beginAdd(p);
+      addTearDown(() => TvStore.cancelAdd(p));
+      await p.setTvIp('10.0.0.9');
+      expect(TvStore.fillUdn(p, a.id, '10.0.0.9', 'udn-new'), isFalse);
+      TvStore.addFromLive(p, 'New', udn: 'udn-new');
+      expect(_tv(p, a.id).udn, '');
+    });
+
+    test('writes work again once the add ended either way', () async {
+      final (p, _, b) = await _twoTvs();
+      TvStore.beginAdd(p);
+      TvStore.cancelAdd(p);
+      expect(TvStore.healIp(p, b.id, '10.0.0.6', '10.0.0.60'), isTrue);
+      TvStore.beginAdd(p);
+      await p.setTvIp('10.0.0.9');
+      final c = TvStore.addFromLive(p, 'C');
+      expect(TvStore.fillUdn(p, c.id, '10.0.0.9', 'udn-c'), isTrue);
+    });
+  });
+
+  group('TvStore.update', () {
+    test('a changed address drops the fingerprint', () async {
+      final (p, a, _) = await _twoTvs();
+      TvStore.update(p, a.id, name: 'A', ip: '10.0.0.77', mac: 'AA');
+      expect(_tv(p, a.id).ip, '10.0.0.77');
+      expect(_tv(p, a.id).udn, '');
+    });
+
+    test('the same address, another name or MAC keeps it', () async {
+      final (p, a, _) = await _twoTvs();
+      TvStore.update(p, a.id, name: 'Den', ip: ' 10.0.0.5 ', mac: 'CC');
+      expect(_tv(p, a.id).name, 'Den');
+      expect(_tv(p, a.id).mac, 'CC');
+      expect(_tv(p, a.id).udn, 'udn-a');
+      TvStore.update(p, a.id, name: 'Den', ip: '', mac: 'CC');
+      expect(_tv(p, a.id).udn, 'udn-a');
+    });
+
+    test('another TV keeps its fingerprint', () async {
+      final (p, a, b) = await _twoTvs();
+      TvStore.update(p, a.id, name: 'A', ip: '10.0.0.77', mac: 'AA');
+      expect(_tv(p, b.id).udn, 'udn-b');
+    });
+  });
+
+  group('interfaces', () {
+    test('mobile-data interfaces are recognised by name', () {
+      for (final n in ['rmnet_data0', 'ccmni1', 'pdp_ip0', 'RMNET0']) {
+        expect(isCellularInterface(n), isTrue, reason: n);
+      }
+      for (final n in ['wlan0', 'eth0', 'en0', 'swlan0', 'ap0']) {
+        expect(isCellularInterface(n), isFalse, reason: n);
+      }
+    });
+  });
+
   group('HealBudget', () {
     test('sweeps are spaced and stop after the last', () {
       final b = HealBudget(gapsMs: const [10, 20])..reset(0);
@@ -159,6 +235,26 @@ void main() {
       b.reset(10000, firstDelayMs: 8);
       expect(b.tryStart(10007), isFalse);
       expect(b.tryStart(10008), isTrue);
+    });
+
+    test('a good connection refills it, but only once per refill gap', () {
+      final b = HealBudget(gapsMs: const [10], refillGapMs: 1000)..reset(0);
+      expect(b.tryStart(0), isTrue);
+      expect(b.tryStart(10), isTrue);
+      expect(b.tryStart(20), isFalse);
+      b.refill(500);
+      expect(b.tryStart(500), isFalse);
+      b.refill(1000);
+      expect(b.tryStart(1000), isTrue);
+      expect(b.tryStart(1010), isTrue);
+      expect(b.tryStart(1020), isFalse);
+      // A TV that keeps connecting and dropping: refills keep being asked for
+      var started = 0;
+      for (var t = 1030; t < 10000; t += 30) {
+        b.refill(t);
+        if (b.tryStart(t)) started++;
+      }
+      expect(started, lessThanOrEqualTo(9 * 2));
     });
   });
 
@@ -288,6 +384,106 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(moved, isFalse);
       expect(p.tvIp, dead);
+    });
+
+    test('a result that arrives after the app left the foreground during the fingerprint starts no sweep', () async {
+      final gate = Completer<String?>();
+      var swept = false;
+      final (p, heal, _) = await setUp(
+        fingerprint: (_) => gate.future,
+        discover: () async {
+          swept = true;
+          return const [FoundTv('10.0.0.2', fakeUdn)];
+        },
+      );
+      var moved = false;
+      heal.onPresence(const PresenceUnreachable(), neverOpened: true, onMoved: () => moved = true);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      heal.end();
+      gate.complete(null);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(swept, isFalse);
+      expect(moved, isFalse);
+      expect(p.tvIp, dead);
+    });
+
+    test('nothing is searched or filled while the heal is ended, and begin starts it again', () async {
+      final (p, heal, asked) = await setUp();
+      heal.end();
+      expect(await run(heal, const PresenceUnreachable()), isFalse);
+      expect(await run(heal, const PresenceNeedsPairing()), isFalse);
+      expect(await run(heal, const PresenceReported('Active', null)), isFalse);
+      expect(asked, isEmpty);
+      heal.begin();
+      expect(await run(heal, const PresenceUnreachable()), isTrue);
+      expect(p.tvIp, '10.0.0.2');
+    });
+
+    test('no search starts while an add is in progress, even with a running heal', () async {
+      final (p, heal, asked) = await setUp(found: const [FoundTv('10.0.0.9', fakeUdn)]);
+      TvStore.beginAdd(p);
+      addTearDown(() => TvStore.cancelAdd(p));
+      await p.setTvIp('10.0.0.9');
+      expect(await run(heal, const PresenceUnreachable()), isFalse);
+      expect(await run(heal, const PresenceReported('Active', null)), isFalse);
+      expect(asked, isEmpty);
+      expect(TvStore.active(p)!.ip, dead);
+    });
+
+    test('no search starts without a network but mobile data, and the budget is kept', () async {
+      var lan = false;
+      var sweeps = 0;
+      final p = await _prefs({'tv_ip': dead, 'client_key': 'k'});
+      TvStore.fillUdn(p, TvStore.list(p).single.id, dead, fakeUdn);
+      final heal = TvIpHeal(
+        p,
+        discover: () async {
+          sweeps++;
+          return const [FoundTv('10.0.0.2', fakeUdn)];
+        },
+        fingerprint: (_) async => null,
+        hasLan: () async => lan,
+        now: () => 0,
+      )..begin();
+      for (var i = 0; i < 6; i++) {
+        expect(await run(heal, const PresenceUnreachable()), isFalse);
+      }
+      expect(sweeps, 0);
+      lan = true;
+      expect(await run(heal, const PresenceUnreachable()), isTrue);
+      expect(sweeps, 1);
+    });
+
+    test('a good connection gives a spent budget a new start, at most once per gap', () async {
+      var t = 0;
+      var sweeps = 0;
+      final p = await _prefs({'tv_ip': dead, 'client_key': 'k'});
+      TvStore.fillUdn(p, TvStore.list(p).single.id, dead, fakeUdn);
+      final heal = TvIpHeal(
+        p,
+        discover: () async {
+          sweeps++;
+          return const [];
+        },
+        fingerprint: (_) async => null,
+        now: () => t,
+      )..begin();
+      for (final at in [0, 15000, 45000, 105000, 200000]) {
+        t = at;
+        await run(heal, const PresenceUnreachable());
+      }
+      expect(sweeps, 4);
+      // A reconnect inside the gap changes nothing
+      t = 300000;
+      await run(heal, const PresenceReported('Active', null));
+      t = 300100;
+      await run(heal, const PresenceUnreachable());
+      expect(sweeps, 4);
+      // After a quiet while it does
+      t = 700000;
+      await run(heal, const PresenceReported('Active', null));
+      await run(heal, const PresenceUnreachable());
+      expect(sweeps, 5);
     });
 
     test('sweeps stop after the budget and start over on a wake', () async {

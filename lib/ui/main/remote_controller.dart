@@ -144,6 +144,10 @@ class RemoteController extends ChangeNotifier {
     _stopLevelsPoll();
   }
 
+  /// Stops the address search without stopping the watcher, for screens
+  /// pushed over the remote that rewrite the saved TVs; [onResume] restarts it.
+  void suspendHeal() => _heal.end();
+
   /// Loads another saved TV: its live prefs replace the current ones and
   /// every cached level is dropped, since they belonged to the old set.
   Future<void> switchTv(String id) async {
