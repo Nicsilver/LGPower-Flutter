@@ -45,17 +45,17 @@ Future<List<String>> discoverTvs() async => [
 /// equivalent, so this port uses sockets bound to the interface address
 /// instead (degraded, not fatal: see spec §1.3/§4).
 ///
-/// [skipCellular] leaves out mobile-data interfaces and returns at once when
-/// nothing else is left, for the background search that must never run over
-/// mobile data. The discovery the user starts from setup keeps every
+/// [lanOnly] leaves out mobile-data and VPN interfaces and returns at once
+/// when nothing else is left, for the background search that must never run
+/// over mobile data. The discovery the user starts from setup keeps every
 /// interface.
-Future<List<FoundTv>> discoverTvsDetailed({bool skipCellular = false}) async {
+Future<List<FoundTv>> discoverTvsDetailed({bool lanOnly = false}) async {
   final results = <String>{};
   final locations = <String, String>{};
   try {
     // One lookup serves both the primary pick and the hotspot subnets.
-    final interfaces = await _interfaces(skipCellular: skipCellular);
-    if (skipCellular && interfaces.isEmpty) return const [];
+    final interfaces = await _interfaces(lanOnly: lanOnly);
+    if (lanOnly && interfaces.isEmpty) return const [];
     final primary = _localIPv4(interfaces);
     final extra = _siteLocalAddresses(interfaces)
         .where((a) => primary == null || _subnetOf(a) != _subnetOf(primary))
@@ -267,20 +267,31 @@ Future<void> _portScan(String localIp, Set<String> results) async {
   }
 }
 
-/// Android and iOS name the mobile-data interfaces after the modem driver.
-bool isCellularInterface(String name) =>
-    RegExp(r'^(rmnet|ccmni|pdp_ip)', caseSensitive: false).hasMatch(name);
+// Android and iOS name the mobile-data interfaces after the modem driver. On
+// an IPv6-only carrier Android's only IPv4 interface is the translated one,
+// the same name behind `v4-`.
+final _cellularName = RegExp(
+  r'^(v4-)?(rmnet|r_rmnet|ccmni|pdp_ip|ccinet|seth_lte|wwan)',
+  caseSensitive: false,
+);
 
-Future<List<NetworkInterface>> _interfaces({bool skipCellular = false}) async {
+// A VPN may run over mobile data, and over Wi-Fi the Wi-Fi interface is listed
+// beside it.
+final _vpnName = RegExp(r'^(tun|ppp|utun|ipsec)', caseSensitive: false);
+
+bool isLanInterface(String name) =>
+    !_cellularName.hasMatch(name) && !_vpnName.hasMatch(name);
+
+Future<List<NetworkInterface>> _interfaces({bool lanOnly = false}) async {
   try {
     final all = await NetworkInterface.list(
       type: InternetAddressType.IPv4,
       includeLoopback: false,
     );
-    if (!skipCellular) return all;
+    if (!lanOnly) return all;
     return [
       for (final i in all)
-        if (!isCellularInterface(i.name) && i.addresses.isNotEmpty) i,
+        if (isLanInterface(i.name) && i.addresses.isNotEmpty) i,
     ];
   } catch (_) {
     return const [];
@@ -289,7 +300,7 @@ Future<List<NetworkInterface>> _interfaces({bool skipCellular = false}) async {
 
 /// Whether the phone has anything but mobile data to search on.
 Future<bool> lanAvailable() async =>
-    (await _interfaces(skipCellular: true)).isNotEmpty;
+    (await _interfaces(lanOnly: true)).isNotEmpty;
 
 /// First non-loopback IPv4 address, preferring an interface that looks like
 /// Wi-Fi/Ethernet over one that could be cellular.

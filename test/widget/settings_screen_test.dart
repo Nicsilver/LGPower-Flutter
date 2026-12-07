@@ -282,6 +282,35 @@ void main() {
       },
     );
 
+    for (final (typed, ip, udn) in [
+      (null, '192.168.1.70', 'udn-a'),
+      ('192.168.1.60', '192.168.1.60', ''),
+    ]) {
+      testWidgets(
+        'leaving the detail screen after the TV was found elsewhere, address ${typed ?? 'untouched'}',
+        (tester) async {
+          SharedPreferences.setMockInitialValues({'tv_ip': '192.168.1.50'});
+          final (prefs, client, controller) = await _harness();
+          final id = TvStore.list(prefs).single.id;
+          TvStore.fillUdn(prefs, id, '192.168.1.50', 'udn-a');
+          await tester.pumpWidget(_app(client, controller));
+          await tester.pump();
+          await tester.tap(find.text('TV'));
+          await tester.pumpAndSettle();
+
+          expect(TvStore.healIp(prefs, id, '192.168.1.50', '192.168.1.70'), isTrue);
+          if (typed != null) {
+            await tester.enterText(find.widgetWithText(TextField, '192.168.1.50'), typed);
+          }
+          tester.state<NavigatorState>(find.byType(Navigator)).pop();
+          await tester.pumpAndSettle();
+
+          final tv = TvStore.list(prefs).single;
+          expect((tv.ip, tv.udn, prefs.tvIp), (ip, udn, ip));
+        },
+      );
+    }
+
     testWidgets(
       'a second saved TV offers Use this TV, which switches the live prefs',
       (tester) async {

@@ -57,11 +57,14 @@ class _TvDetailScreenState extends State<TvDetailScreen> {
   void _save() {
     if (_saved || _removed || _tv == null) return;
     _saved = true;
+    final ip = _ip.text.trim();
     TvStore.update(
       widget.prefs,
       widget.tvId,
       name: _name.text,
-      ip: _ip.text,
+      // Blank keeps the stored address, which the address search may have
+      // changed since the field was filled
+      ip: ip == _tv!.ip ? '' : ip,
       mac: _mac.text,
     );
   }

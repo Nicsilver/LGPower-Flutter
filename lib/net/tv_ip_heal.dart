@@ -32,27 +32,29 @@ class HealBudget {
 
   final List<int> gapsMs;
 
-  /// Least time between two resets that [refill] allows.
+  /// Least time between a reset and the one a [refill] gives.
   final int refillGapMs;
   int _started = 0;
   int _notBefore = 0;
   int _lastReset = 0;
+  bool _refillDue = false;
 
   void reset(int now, {int firstDelayMs = 0}) {
     _started = 0;
     _notBefore = now + firstDelayMs;
     _lastReset = now;
+    _refillDue = false;
   }
 
   /// A good connection proves the TV is where it is saved, so a later move
   /// deserves fresh sweeps. Rate-limited: a TV that keeps connecting and
   /// dropping at its own address gets at most one budget per [refillGapMs],
-  /// not one per reconnect.
-  void refill(int now) {
-    if (now - _lastReset >= refillGapMs) reset(now);
-  }
+  /// not one per reconnect. Only noted here and given by [tryStart]: a steady
+  /// connection reports once, possibly long before the gap is over.
+  void refill() => _refillDue = true;
 
   bool tryStart(int now) {
+    if (_refillDue && now - _lastReset >= refillGapMs) reset(now);
     if (_started > gapsMs.length || now < _notBefore) return false;
     _notBefore = now + (_started < gapsMs.length ? gapsMs[_started] : 0);
     _started++;
@@ -72,7 +74,7 @@ class TvIpHeal {
     Future<String?> Function(String ip)? fingerprint,
     Future<bool> Function()? hasLan,
     int Function()? now,
-  }) : _discover = discover ?? (() => discoverTvsDetailed(skipCellular: true)),
+  }) : _discover = discover ?? (() => discoverTvsDetailed(lanOnly: true)),
        _fingerprint = fingerprint ?? fingerprintTv,
        // An injected discovery stands in for the whole network stack
        _hasLan = hasLan ?? (discover == null ? lanAvailable : (() async => true)),
@@ -128,7 +130,7 @@ class TvIpHeal {
       case PresenceNeedsPairing():
         unawaited(_search(requireKey: true, onMoved: onMoved));
       case PresenceReported():
-        _budget.refill(_now());
+        _budget.refill();
         unawaited(_fillUdn());
       case PresenceUnknown():
         break;

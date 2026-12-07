@@ -111,6 +111,30 @@ void main() {
     expect(TvStore.active(p)!.ip, '10.0.0.9');
   });
 
+  test('pausing and resuming under Settings does not restart the search', () async {
+    SharedPreferences.setMockInitialValues({'tv_ip': '10.0.0.5', 'client_key': 'ka'});
+    final p = await Prefs.load();
+    TvStore.fillUdn(p, TvStore.list(p).single.id, '10.0.0.5', 'udn-a');
+    final s = await _fakeTvs(prompt: {'10.0.0.5'});
+    // Another TV sits at the old address and asks for pairing; A moved to .9
+    final rc = _remote(p, s, {'10.0.0.9': 'udn-a'});
+    addTearDown(() async {
+      rc.onPause();
+      await s.close(force: true);
+    });
+    rc.suspendHeal();
+    await rc.onResume();
+    rc.onPause();
+    await rc.onResume();
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    expect(rc.status, TvStatus.pairing);
+    expect(p.tvIp, '10.0.0.5');
+    rc.releaseHeal();
+    await rc.onResume();
+    await Future<void>.delayed(const Duration(milliseconds: 1000));
+    expect(p.tvIp, '10.0.0.9');
+  });
+
   test('no sweep starts once the app has left the foreground', () async {
     SharedPreferences.setMockInitialValues({'tv_ip': '10.0.0.5', 'client_key': 'ka'});
     final p = await Prefs.load();

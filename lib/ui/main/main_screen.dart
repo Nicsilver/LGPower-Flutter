@@ -12,6 +12,7 @@ import '../../core/tv_store.dart';
 import '../../core/volume_buttons.dart';
 import '../../core/wifi_radio.dart';
 import '../../net/ir.dart';
+import '../../net/tv_ip_heal.dart';
 import '../../net/webos_client.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
@@ -45,16 +46,17 @@ enum _SlideRow { none, colors, media }
 /// the pointer gesture machine) lives in [RemoteController] /
 /// [TouchpadController].
 ///
-/// [client]/[prefs] are optional so tests can inject a fake client directly;
+/// [client]/[prefs]/[heal] are optional so tests can inject fakes directly;
 /// production call sites construct this with no arguments (after Setup, and
 /// from `lib/main.dart`'s initial route), so a missing pair is resolved by
 /// loading them the same way `main()` does before the first frame that needs
 /// them.
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key, this.client, this.prefs});
+  const MainScreen({super.key, this.client, this.prefs, this.heal});
 
   final WebOsClient? client;
   final Prefs? prefs;
+  final TvIpHeal? heal;
 
   @override
   State<MainScreen> createState() => _MainScreenState();
@@ -95,6 +97,7 @@ class _MainScreenState extends State<MainScreen>
   bool _slideRowJustDismissed = false;
   bool _hardwareKeysHooked = false;
   bool _wasPaused = false;
+  bool _returnPending = false;
   bool _tourRunning = false;
   // Resolved once at bootstrap; without a blaster nothing in the UI mentions IR
   bool _hasIrEmitter = false;
@@ -118,7 +121,7 @@ class _MainScreenState extends State<MainScreen>
     final client = widget.client ?? WebOsClient(prefs);
     final hasIrEmitter = await Ir.hasEmitter();
     if (!mounted) return;
-    final controller = RemoteController(client: client, prefs: prefs);
+    final controller = RemoteController(client: client, prefs: prefs, heal: widget.heal);
     final touchpad = TouchpadController(
       client: client,
       vsync: this,
@@ -176,6 +179,11 @@ class _MainScreenState extends State<MainScreen>
       // through onPause; resetting then would tear down a healthy connection.
       if (!_wasPaused) return;
       _wasPaused = false;
+      if (_returnPending) {
+        _returnPending = false;
+        unawaited(_afterReturn());
+        return;
+      }
       unawaited(_controller.onResume());
       unawaited(_syncWakelock());
     } else if (state == AppLifecycleState.paused) {
@@ -329,6 +337,13 @@ class _MainScreenState extends State<MainScreen>
   /// tour, or (after the last TV was removed) the connection itself.
   Future<void> _afterReturn() async {
     if (!mounted) return;
+    // Add TV closes itself once the app list arrives, which can be after the
+    // phone was locked; the watcher and the search must not start then
+    if (_wasPaused) {
+      _returnPending = true;
+      return;
+    }
+    _controller.releaseHeal();
     if (_controller.client.tvIp.isEmpty) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(

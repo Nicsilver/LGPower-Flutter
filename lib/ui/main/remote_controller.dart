@@ -36,6 +36,7 @@ class RemoteController extends ChangeNotifier {
   final WebOsClient client;
   final Prefs prefs;
   final TvIpHeal _heal;
+  bool _healSuspended = false;
 
   TvStatus status = TvStatus.checking;
   bool get tvConnected => status == TvStatus.connected;
@@ -129,7 +130,7 @@ class RemoteController extends ChangeNotifier {
       setBrightnessBar(prefs.lastBrightness);
     }
     _notify();
-    _heal.begin();
+    if (!_healSuspended) _heal.begin();
     startWatching();
   }
 
@@ -145,8 +146,15 @@ class RemoteController extends ChangeNotifier {
   }
 
   /// Stops the address search without stopping the watcher, for screens
-  /// pushed over the remote that rewrite the saved TVs; [onResume] restarts it.
-  void suspendHeal() => _heal.end();
+  /// pushed over the remote that rewrite the saved TVs. Outlasts [onResume],
+  /// which also runs when the phone is unlocked with such a screen on top.
+  void suspendHeal() {
+    _healSuspended = true;
+    _heal.end();
+  }
+
+  /// Lets the next [onResume] start the address search again.
+  void releaseHeal() => _healSuspended = false;
 
   /// Loads another saved TV: its live prefs replace the current ones and
   /// every cached level is dropped, since they belonged to the old set.

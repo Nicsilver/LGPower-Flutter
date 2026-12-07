@@ -213,12 +213,15 @@ void main() {
   });
 
   group('interfaces', () {
-    test('mobile-data interfaces are recognised by name', () {
-      for (final n in ['rmnet_data0', 'ccmni1', 'pdp_ip0', 'RMNET0']) {
-        expect(isCellularInterface(n), isTrue, reason: n);
+    test('mobile data and VPNs are told from the LAN by name', () {
+      for (final n in [
+        'rmnet_data0', 'v4-rmnet_data0', 'r_rmnet_data0', 'RMNET0', 'ccmni1', 'v4-ccmni1', //
+        'pdp_ip0', 'ccinet0', 'seth_lte0', 'wwan0', 'tun0', 'ppp0', 'utun3', 'ipsec0',
+      ]) {
+        expect(isLanInterface(n), isFalse, reason: n);
       }
-      for (final n in ['wlan0', 'eth0', 'en0', 'swlan0', 'ap0']) {
-        expect(isCellularInterface(n), isFalse, reason: n);
+      for (final n in ['wlan0', 'v4-wlan0', 'eth0', 'en0', 'swlan0', 'ap0', 'bridge100']) {
+        expect(isLanInterface(n), isTrue, reason: n);
       }
     });
   });
@@ -242,19 +245,30 @@ void main() {
       expect(b.tryStart(0), isTrue);
       expect(b.tryStart(10), isTrue);
       expect(b.tryStart(20), isFalse);
-      b.refill(500);
+      b.refill();
       expect(b.tryStart(500), isFalse);
-      b.refill(1000);
       expect(b.tryStart(1000), isTrue);
       expect(b.tryStart(1010), isTrue);
       expect(b.tryStart(1020), isFalse);
       // A TV that keeps connecting and dropping: refills keep being asked for
       var started = 0;
       for (var t = 1030; t < 10000; t += 30) {
-        b.refill(t);
+        b.refill();
         if (b.tryStart(t)) started++;
       }
       expect(started, lessThanOrEqualTo(9 * 2));
+    });
+
+    test('a refill asked for too early is given once the gap is over, one time', () {
+      final b = HealBudget(gapsMs: const [10], refillGapMs: 1000)..reset(0);
+      expect(b.tryStart(0), isTrue);
+      expect(b.tryStart(10), isTrue);
+      b.refill();
+      expect(b.tryStart(999), isFalse);
+      expect(b.tryStart(5000), isTrue);
+      expect(b.tryStart(5010), isTrue);
+      expect(b.tryStart(5020), isFalse);
+      expect(b.tryStart(50000), isFalse);
     });
   });
 

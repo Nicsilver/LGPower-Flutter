@@ -9,6 +9,9 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wakelock_plus_platform_interface/messages.g.dart';
 
 import 'package:lgpower/core/prefs.dart';
+import 'package:lgpower/core/tv_store.dart';
+import 'package:lgpower/net/tv_discovery.dart';
+import 'package:lgpower/net/tv_ip_heal.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/theme/theme_manager.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
@@ -18,6 +21,7 @@ import 'package:lgpower/ui/main/widgets/level_pill.dart';
 import 'package:lgpower/ui/main/widgets/numpad_page.dart';
 import 'package:lgpower/ui/main/widgets/ripple.dart';
 import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
+import 'package:lgpower/ui/settings/settings_screen.dart';
 
 const _packageInfoChannel = MethodChannel(
   'dev.fluttercommunity.plus/package_info',
@@ -119,6 +123,7 @@ Future<void> _pumpMainScreen(
   WidgetTester tester, {
   required Prefs prefs,
   required FakeWebOsClient client,
+  TvIpHeal? heal,
 }) async {
   // The default test surface (800x600, landscape-ish) is shorter than the
   // remote's full column, so the bottom row sits outside the viewport and
@@ -138,10 +143,11 @@ Future<void> _pumpMainScreen(
       await ThemeManager.loadTheme('dark'),
     );
     await tester.pumpWidget(
-      MaterialApp(
-        home: AppTheme(
-          controller: themeController,
-          child: MainScreen(client: client, prefs: prefs),
+      // Above the navigator, as in the app, so pushed screens find it too
+      AppTheme(
+        controller: themeController,
+        child: MaterialApp(
+          home: MainScreen(client: client, prefs: prefs, heal: heal),
         ),
       ),
     );
@@ -567,6 +573,80 @@ void main() {
 
       expect(client.resets, resets + 1);
       expect(client.activeWatchers, 1);
+    });
+
+    void lock(WidgetTester tester) {
+      for (final s in [AppLifecycleState.inactive, AppLifecycleState.hidden, AppLifecycleState.paused]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    void unlock(WidgetTester tester) {
+      for (final s in [AppLifecycleState.hidden, AppLifecycleState.inactive, AppLifecycleState.resumed]) {
+        tester.binding.handleAppLifecycleStateChanged(s);
+      }
+    }
+
+    Future<(Prefs, FakeWebOsClient)> openSettings(WidgetTester tester) async {
+      final prefs = await _freshPrefs();
+      TvStore.fillUdn(prefs, TvStore.list(prefs).single.id, 'fake-tv', 'udn-a');
+      final client = FakeWebOsClient(prefs)..unreachableNeverOpened = true;
+      await _pumpMainScreen(
+        tester,
+        prefs: prefs,
+        client: client,
+        heal: TvIpHeal(
+          prefs,
+          discover: () async => const [FoundTv('moved-tv', 'udn-a')],
+          fingerprint: (_) async => null,
+        ),
+      );
+      // The test font is taller than the real one and overflows the shortcut
+      // tiles in Settings at 360 wide
+      tester.view.physicalSize = const Size(1290, 2400);
+      await tester.pump();
+      await tester.tap(find.bySemanticsLabel('App Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      return (prefs, client);
+    }
+
+    testWidgets('unlocking with Settings on top starts no address search until it is left', (
+      tester,
+    ) async {
+      final (prefs, client) = await openSettings(tester);
+      lock(tester);
+      unlock(tester);
+      await tester.pump();
+      client.emit(const PresenceUnreachable());
+      await tester.pump();
+      expect(prefs.tvIp, 'fake-tv');
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      client.emit(const PresenceUnreachable());
+      await tester.pump();
+      expect(prefs.tvIp, 'moved-tv');
+      await tester.pump(const Duration(seconds: 1));
+    });
+
+    testWidgets('a screen that closes while the phone is locked leaves the remote stopped until unlock', (
+      tester,
+    ) async {
+      final (prefs, client) = await openSettings(tester);
+      lock(tester);
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.idle();
+      expect(client.activeWatchers, 0);
+
+      unlock(tester);
+      await tester.pump();
+      expect(client.activeWatchers, 1);
+      client.emit(const PresenceUnreachable());
+      await tester.pump();
+      expect(prefs.tvIp, 'moved-tv');
+      await tester.pump(const Duration(seconds: 1));
     });
 
     test('starting the watch again stops the previous watcher first', () async {
