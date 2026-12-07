@@ -8,6 +8,7 @@ import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
 import '../../core/tv_store.dart';
 import '../../net/tv_discovery.dart';
+import '../../net/tv_ip_heal.dart';
 import '../../net/webos_client.dart';
 
 /// Connection/power status shown by the header dot (spec §4).
@@ -29,10 +30,12 @@ class ToastMessage {
 /// `sendCommand` toast wrapper. Layout, the numpad/colour-row page swap and
 /// pickers stay in `main_screen.dart`.
 class RemoteController extends ChangeNotifier {
-  RemoteController({required this.client, required this.prefs});
+  RemoteController({required this.client, required this.prefs, TvIpHeal? heal})
+    : _heal = heal ?? TvIpHeal(prefs);
 
   final WebOsClient client;
   final Prefs prefs;
+  final TvIpHeal _heal;
 
   TvStatus status = TvStatus.checking;
   bool get tvConnected => status == TvStatus.connected;
@@ -126,6 +129,7 @@ class RemoteController extends ChangeNotifier {
       setBrightnessBar(prefs.lastBrightness);
     }
     _notify();
+    _heal.begin();
     startWatching();
   }
 
@@ -133,6 +137,7 @@ class RemoteController extends ChangeNotifier {
   /// loops are left alone -- they stop themselves on drag end, same as the
   /// Kotlin source.
   void onPause() {
+    _heal.end();
     _watching = false;
     _stopWatching?.call();
     _stopWatching = null;
@@ -192,7 +197,14 @@ class RemoteController extends ChangeNotifier {
     // instead of after the "TV is on" report; it registers once the command
     // session has.
     client.warmPointer();
-    _stopWatching = client.watchPower(_applyPresence);
+    _stopWatching = client.watchPower((p) {
+      _applyPresence(p);
+      _heal.onPresence(p, neverOpened: client.unreachableNeverOpened, onMoved: () {
+        // The watcher is asleep on its retry pause with the old address; a
+        // new one connects at once
+        if (_watching && !_disposed) startWatching();
+      });
+    });
   }
 
   Future<void> _autoDiscover() async {
@@ -348,6 +360,7 @@ class RemoteController extends ChangeNotifier {
   /// merely slow to boot doesn't keep triggering it.
   Future<void> _wakeTv(int gen, Future<Result> Function() action) async {
     await client.sendWakeOnLan();
+    _heal.onWake();
     final hintAfter = prefs.wakeHintAfterS;
     final rounds = max(wakeRetries, hintAfter + 1);
     var inFlight = false;

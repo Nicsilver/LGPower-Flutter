@@ -1098,6 +1098,10 @@ class WebOsClient {
 
   Presence get presence => _presence;
 
+  /// The last unreachable report came from a socket that never opened, which
+  /// a TV in standby does not do.
+  bool unreachableNeverOpened = false;
+
   void _publish(Presence value, void Function(Presence) listener) {
     _presence = value;
     _presenceController.add(value);
@@ -1164,10 +1168,12 @@ class WebOsClient {
             if (session.isUsable) {
               delayMs = 0;
             } else {
+              unreachableNeverOpened = !session.opened;
               _publish(const PresenceUnreachable(), listener);
               delayMs = 5000;
             }
           case CmdState.dead:
+            unreachableNeverOpened = !session.opened;
             _publish(const PresenceUnreachable(), listener);
             delayMs = 5000;
         }

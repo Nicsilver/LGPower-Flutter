@@ -39,6 +39,17 @@ class Tv {
   );
 }
 
+/// UDNs compare without the `uuid:` prefix and ignoring case; TVs and the
+/// SSDP reply don't always agree on either.
+bool sameUdn(String? a, String? b) {
+  String norm(String? s) {
+    final t = (s ?? '').trim().toLowerCase();
+    return t.startsWith('uuid:') ? t.substring(5) : t;
+  }
+
+  return norm(a).isNotEmpty && norm(a) == norm(b);
+}
+
 /// Saved TVs. The flat `tv_ip` / `tv_mac` / `client_key` prefs stay the live
 /// connection everything else reads, so switching TVs is a copy in and out of
 /// this list: [syncFromLive] captures what pairing and Settings wrote for the
@@ -201,6 +212,50 @@ class TvStore {
     for (final tv in list(prefs)) {
       final byUdn = udn != null && udn.isNotEmpty && tv.udn.isNotEmpty;
       if (byUdn ? tv.udn == udn : tv.ip == ip) return tv;
+    }
+    return null;
+  }
+
+  /// Gives a TV its new address after a search found it there. Does nothing
+  /// unless the TV still has the address the search started from, so a
+  /// switch or an edit made while it ran wins. The live prefs follow only
+  /// when this is the active TV.
+  static bool healIp(Prefs prefs, String id, String fromIp, String toIp) {
+    if (toIp.isEmpty || toIp == fromIp) return false;
+    final tv = _find(prefs, id);
+    if (tv == null) return false;
+    final active = prefs.getString(_active) == id;
+    final current = active ? prefs.tvIp : tv.ip;
+    if (current != fromIp) return false;
+    _write(prefs, [
+      for (final t in _read(prefs)) t.id == id ? t.copyWith(ip: toIp) : t,
+    ]);
+    if (active) prefs.setTvIp(toIp);
+    return true;
+  }
+
+  /// Stores the fingerprint of a TV that was saved without one; never
+  /// replaces an existing one.
+  static bool fillUdn(Prefs prefs, String id, String ip, String udn) {
+    if (udn.isEmpty) return false;
+    final tv = _find(prefs, id);
+    if (tv == null) return false;
+    final active = prefs.getString(_active) == id;
+    final current = active ? prefs.tvIp : tv.ip;
+    if (tv.udn.isNotEmpty ||
+        current != ip ||
+        list(prefs).any((t) => sameUdn(t.udn, udn))) {
+      return false;
+    }
+    _write(prefs, [
+      for (final t in _read(prefs)) t.id == id ? t.copyWith(udn: udn) : t,
+    ]);
+    return true;
+  }
+
+  static Tv? _find(Prefs prefs, String id) {
+    for (final tv in list(prefs)) {
+      if (tv.id == id) return tv;
     }
     return null;
   }
