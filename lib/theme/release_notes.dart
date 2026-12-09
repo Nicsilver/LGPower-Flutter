@@ -36,6 +36,9 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(58, '1.43.0', '2026-12-09', [
+      'If your router gives the TV a new address, the app now finds it again by itself and keeps your pairing',
+    ]),
     Release(57, '1.42.0', '2026-11-15', [
       "Settings: new switches to turn off swiping to change the volume or brightness, so the pills can't jump by accident. Taps still work",
     ]),
