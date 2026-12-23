@@ -1484,7 +1484,7 @@ class WebOsClient {
 
   static const List<(String, String)> pictureModes = [
     ('vivid', 'Vivid'),
-    ('standard', 'Standard'),
+    ('normal', 'Standard'),
     ('eco', 'Eco'),
     ('cinema', 'Cinema'),
     ('expert1', 'Expert (Bright Room)'),
