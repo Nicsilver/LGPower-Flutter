@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math';
 
+import '../net/picture_modes.dart';
 import 'prefs.dart';
 
 class Tv {
@@ -283,6 +284,9 @@ class TvStore {
     final rest = _read(prefs).where((tv) => tv.id != id).toList();
     _write(prefs, rest);
     prefs.remove('${_shortcuts}_$id');
+    for (final key in perTvPictureKeys) {
+      prefs.remove('${key}_$id');
+    }
     if (prefs.getString(_active) == id) {
       if (rest.isNotEmpty) {
         switchTo(prefs, rest.first.id);

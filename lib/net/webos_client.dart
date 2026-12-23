@@ -22,6 +22,7 @@ import 'resume_check.dart';
 import 'ssap_messages.dart' show isSsapPermissionError;
 import 'typing_support.dart';
 import 'wol.dart' as wol;
+import 'ws_connect.dart';
 
 const String _powerStateUri =
     'ssap://com.webos.service.tvpower/power/getPowerState';
@@ -205,7 +206,9 @@ class WebOsClient {
     this.resumeProbe = const Duration(seconds: 1),
     this.resumePointerIdle = const Duration(seconds: 30),
     void Function(String line)? connLog,
-  })  : _connLog = connLog ?? ((line) => debugPrint('LgpConn: $line')),
+    SocketConnector? helloConnector,
+  })  : _helloConnector = helloConnector ?? connectTrustAll,
+        _connLog = connLog ?? ((line) => debugPrint('LgpConn: $line')),
         _commandSessionFactory = commandSessionFactory ?? CommandSession.new,
         _pointerSessionFactory = pointerSessionFactory ?? PointerSession.new {
     // Fire-and-forget: primes the synchronous cachedIconFile() lookup.
@@ -215,6 +218,7 @@ class WebOsClient {
 
   final Prefs prefs;
   final void Function(String line) _connLog;
+  final SocketConnector _helloConnector;
   final CommandSession Function(String ip, Prefs prefs) _commandSessionFactory;
   final PointerSession Function(String ip, Prefs prefs) _pointerSessionFactory;
 
@@ -715,6 +719,7 @@ class WebOsClient {
   }
 
   static const _modelWait = Duration(milliseconds: 300);
+  static const _helloWait = Duration(seconds: 2);
 
   /// The current picture mode and the modes this TV's menu has. The model name
   /// is asked alongside the mode and remembered per TV; only a TV never asked
@@ -722,26 +727,47 @@ class WebOsClient {
   Future<(String? current, List<PictureMode> modes)> getPicturePickerState() async {
     if (tvIp.isEmpty) return (null, pictureModesFor(null, null));
     final id = TvStore.activeId(prefs);
-    final key = id == null ? 'tv_model' : 'tv_model_$id';
+    final memory = PictureModeMemory(prefs, id);
     final session = _commandSession();
-    String? fresh;
     Future<void> askModel() async {
       final reply = await session.send('ssap://system/getSystemInfo', timeoutSecs: 4);
       final name = reply is CmdReplyOk ? reply.payload['modelName'] : null;
-      if (name is String && name.isNotEmpty && session.ip == tvIp) {
-        fresh = name;
-        await prefs.setString(key, name);
-      }
+      if (name is String && name.isNotEmpty && session.ip == tvIp) await memory.noteModel(name);
     }
 
     final ask = askModel();
     final current = await getCurrentPictureMode();
     // No mode means the TV is not answering, so there is nothing to wait for either.
-    if (current != null && prefs.getString(key) == null) {
-      await ask.timeout(_modelWait, onTimeout: () {});
+    if (current != null) {
+      if (memory.model == null) await ask.timeout(_modelWait, onTimeout: () {});
+      if (memory.needsOsRelease) {
+        final release = await _readOsRelease();
+        if (release != null && session.ip == tvIp) await memory.noteOsRelease(release);
+      }
     }
-    final model = fresh ?? prefs.getString(key);
-    return (current, pictureModesFor(model, TypingSupport.softwareVersion(prefs), current));
+    // A TV switch while this ran would file one set's mode under the other.
+    final sameTv = session.ip == tvIp && TvStore.activeId(prefs) == id;
+    return (current, await memory.modesFor(sameTv ? current : null));
+  }
+
+  /// The webOS version from the TV's greeting, which needs neither pairing nor
+  /// a permission. It goes over a socket of its own because the greeting
+  /// belongs before registration.
+  Future<String?> _readOsRelease() async {
+    WebSocket? ws;
+    try {
+      ws = await connectWithTimeout(_helloConnector, 'wss://$tvIp:3001', _helloWait);
+      final reply = ws.first;
+      ws.add(jsonEncode({'id': 'hello', 'type': 'hello', 'payload': <String, dynamic>{}}));
+      final frame = jsonDecode(await reply.timeout(_helloWait) as String) as Map<String, dynamic>;
+      final release = (frame['payload'] as Map<String, dynamic>?)?['deviceOSReleaseVersion'];
+      return release is String && release.isNotEmpty ? release : null;
+    } catch (_) {
+      // Unplaced for now; the next time the picker opens asks again.
+      return null;
+    } finally {
+      closeQuietly(ws);
+    }
   }
 
   Future<Result> setPictureMode(String mode) => _lunaRequest(
