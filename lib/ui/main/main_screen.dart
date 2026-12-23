@@ -429,6 +429,8 @@ class _MainScreenState extends State<MainScreen>
     final (current, modes) =
         await _controller.client.getPicturePickerState().whenComplete(() => _picturePickerPending = false);
     if (!mounted || TvStore.activeId(_controller.prefs) != tv) return;
+    // Settings may have been opened during the wait.
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     await showPickerSheet(
       context,
       title: 'Picture Mode',

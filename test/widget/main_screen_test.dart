@@ -745,5 +745,33 @@ void main() {
 
       expect(find.text('Eco'), findsNothing);
     });
+
+    testWidgets('no sheet on top of Settings opened during the wait', (tester) async {
+      final prefs = await _freshPrefs();
+      final client = FakeWebOsClient(prefs);
+      await _pumpMainScreen(tester, prefs: prefs, client: client);
+      // The test font overflows the shortcut tiles in Settings at 360 wide
+      tester.view.physicalSize = const Size(1290, 2400);
+      await tester.pump();
+
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      await tester.tap(find.bySemanticsLabel('App Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      client.picturePickers.single.complete(('cinema', modes));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Eco'), findsNothing);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      client.picturePickers.last.complete(('cinema', modes));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Eco'), findsOneWidget);
+    });
   });
 }
