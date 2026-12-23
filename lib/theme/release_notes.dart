@@ -36,6 +36,9 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(59, '1.43.1', '2026-12-23', [
+      'Choosing Standard under Picture now switches the TV to Standard. Before, nothing happened',
+    ]),
     Release(58, '1.43.0', '2026-12-09', [
       'If your router gives the TV a new address, the app now finds it again by itself and keeps your pairing',
     ]),
