@@ -1,16 +1,80 @@
 // Which picture modes the picker offers for a given model name and webOS version.
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tv_store.dart';
+import 'package:lgpower/net/command_session.dart';
 import 'package:lgpower/net/picture_modes.dart';
+import 'package:lgpower/net/typing_support.dart';
+import 'package:lgpower/net/webos_client.dart';
 
 List<String> ids(String? model, [String? software]) =>
     [for (final m in pictureModesFor(model, software)) m.$1];
 
 List<String> idsAt(String model, String osRelease) =>
     [for (final m in pictureModesFor(model, null, osRelease: osRelease)) m.$1];
+
+/// A 2026 C6 over plain ws://, greeting with [greeting] or, when it is null,
+/// never answering the greeting.
+class _FakeTv {
+  _FakeTv(this.greeting);
+
+  final Map<String, dynamic>? greeting;
+  late final HttpServer _server;
+  int hellos = 0;
+
+  String get url => 'ws://127.0.0.1:${_server.port}';
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen((req) async {
+      final ws = await WebSocketTransformer.upgrade(req);
+      ws.listen((raw) {
+        final msg = jsonDecode(raw as String) as Map<String, dynamic>;
+        void reply(String type, Map<String, dynamic> payload) =>
+            ws.add(jsonEncode({'type': type, 'id': msg['id'], 'payload': payload}));
+        if (msg['type'] == 'register') {
+          reply('registered', {'client-key': 'key'});
+        } else if (msg['type'] == 'hello') {
+          hellos++;
+          if (greeting != null) reply('hello', greeting!);
+        } else if (msg['uri'] == 'ssap://system/getSystemInfo') {
+          reply('response', {'returnValue': true, 'modelName': 'OLED65C6PUA'});
+        } else if (msg['uri'] == 'ssap://settings/getSystemSettings') {
+          reply('response', {
+            'returnValue': true,
+            'settings': {'pictureMode': 'cinema'},
+          });
+        }
+      });
+    });
+  }
+
+  Future<void> stop() => _server.close(force: true);
+}
+
+Future<(_FakeTv, WebOsClient)> fakeTv(Map<String, dynamic>? greeting, {Duration connectDelay = Duration.zero}) async {
+  final tv = _FakeTv(greeting);
+  await tv.start();
+  SharedPreferences.setMockInitialValues({'tv_ip': '10.0.0.9'});
+  final client = WebOsClient(
+    await Prefs.load(),
+    commandSessionFactory: (ip, prefs) => CommandSession(ip, prefs, connector: (_) => WebSocket.connect(tv.url)),
+    helloConnector: (_) async {
+      await Future<void>.delayed(connectDelay);
+      return WebSocket.connect(tv.url);
+    },
+  );
+  addTearDown(() async {
+    client.resetConnection();
+    await tv.stop();
+  });
+  return (tv, client);
+}
 
 String labelOf(String model, String id) =>
     pictureModesFor(model, null).firstWhere((m) => m.$1 == id).$2;
@@ -176,6 +240,79 @@ void main() {
     expect(await shown(prefs, 'cinema'), [...modern, 'personalized']);
     await PictureModeMemory(prefs, first).noteModel('OLED65C34LA');
     expect(await shown(prefs, 'cinema'), modern);
+  });
+
+  Future<List<String>> opened(WebOsClient client) async =>
+      [for (final m in (await client.getPicturePickerState()).$2) m.$1];
+
+  test('a hello that never answers is asked only once per run', () async {
+    final (tv, client) = await fakeTv(null);
+    expect(await opened(client), modern);
+    final again = Stopwatch()..start();
+    expect(await opened(client), modern);
+    expect(again.elapsed, lessThan(const Duration(seconds: 1)));
+    expect(tv.hellos, 1);
+  });
+
+  test('a hello without a version is asked only once per run', () async {
+    final (tv, client) = await fakeTv({'deviceOS': 'webOS'});
+    expect(await opened(client), modern);
+    expect(await opened(client), modern);
+    expect(tv.hellos, 1);
+  });
+
+  test('an answered hello is kept for the TV', () async {
+    final (tv, client) = await fakeTv({'deviceOSReleaseVersion': '11.1.0'});
+    expect(await opened(client), y2026);
+    expect(await opened(client), y2026);
+    expect(tv.hellos, 1);
+    expect(client.prefs.getString('tv_os_${TvStore.activeId(client.prefs)}'), '11.1.0');
+  });
+
+  test('connect and hello share one wait', () async {
+    final (tv, client) = await fakeTv(null, connectDelay: const Duration(milliseconds: 1500));
+    final taken = Stopwatch()..start();
+    expect(await opened(client), modern);
+    expect(taken.elapsed, lessThan(const Duration(seconds: 3)));
+    expect(tv.hellos, 1);
+  });
+
+  test('another model on the same entry is asked again', () async {
+    final (prefs, first, _) = await twoTvs();
+    var asked = 0;
+    Future<String?> read() async {
+      asked++;
+      return null;
+    }
+
+    final memory = PictureModeMemory(prefs, first);
+    await memory.noteModel('OLED65C6PUA');
+    await memory.askOsRelease(read);
+    await memory.askOsRelease(read);
+    expect(asked, 1);
+    await memory.noteModel('OLED55C6V');
+    await memory.askOsRelease(read);
+    expect(asked, 2);
+  });
+
+  test('another model drops the software version and refused mark', () async {
+    final (prefs, first, _) = await twoTvs();
+    await TypingSupport.noteVersion(prefs, 'webOSTV 3.0 05 70.30');
+    await TypingSupport.markRefused(prefs);
+    await PictureModeMemory(prefs, first).noteModel('OLED65C6PUA');
+    expect(TypingSupport.softwareVersion(prefs), isNull);
+    expect(TypingSupport.isRefused(prefs), isFalse);
+    expect(PictureModeMemory(prefs, first).needsOsRelease, isTrue);
+  });
+
+  test('the first recorded model keeps the software version and refused mark', () async {
+    SharedPreferences.setMockInitialValues({'tv_ip': '10.0.0.1'});
+    final prefs = await Prefs.load();
+    await TypingSupport.noteVersion(prefs, 'webOSTV 3.0 05 70.30');
+    await TypingSupport.markRefused(prefs);
+    await PictureModeMemory(prefs, TvStore.activeId(prefs)).noteModel('OLED55C6P');
+    expect(TypingSupport.softwareVersion(prefs), 'webOSTV 3.0 05 70.30');
+    expect(TypingSupport.isRefused(prefs), isTrue);
   });
 
   test('HDR ids are not remembered', () async {

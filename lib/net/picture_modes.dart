@@ -90,6 +90,9 @@ bool pictureModesNeedOsRelease(String? model, String? software, String? osReleas
 class PictureModeMemory {
   PictureModeMemory(this._prefs, this._tv);
 
+  // A TV that gave no version would otherwise cost the wait on every opening.
+  static final _askedOsRelease = <String>{};
+
   final Prefs _prefs;
   final String? _tv;
 
@@ -104,14 +107,26 @@ class PictureModeMemory {
     final old = model;
     if (old == name) return;
     // The saved entry now points at another set.
-    if (old != null) {
-      await _prefs.remove(_key(_osReleaseKey));
-      await _prefs.remove(_key(_learnedKey));
-    }
-    await _prefs.setString(_key(_modelKey), name);
+    final stale = old == null
+        ? const <String>[]
+        : [_key(_osReleaseKey), _key(_learnedKey), ...TypingSupport.keysFor(_tv)];
+    if (old != null) _askedOsRelease.remove(_tv ?? '');
+    // No await in between: the picker may read these before the disk has them.
+    await Future.wait([
+      for (final key in stale) _prefs.remove(key),
+      _prefs.setString(_key(_modelKey), name),
+    ]);
   }
 
   Future<void> noteOsRelease(String release) => _prefs.setString(_key(_osReleaseKey), release);
+
+  /// Runs [read] where only the webOS version can place this TV's model, at
+  /// most once per app run.
+  Future<void> askOsRelease(Future<String?> Function() read) async {
+    if (!needsOsRelease || !_askedOsRelease.add(_tv ?? '')) return;
+    final release = await read();
+    if (release != null) await noteOsRelease(release);
+  }
 
   /// The list for this TV, which must be the active one, after remembering a
   /// [current] mode it lacks.

@@ -60,29 +60,32 @@ Future<void> showPickerSheet(
                     children: [
                       for (var i = 0; i < rows.length; i++) ...[
                         if (i > 0) const RowDivider(),
-                        _PickerRowTile(
-                          row: rows[i],
-                          theme: theme,
-                          onTap: () async {
-                            // Let the ripple show before the sheet goes away.
-                            await Future.delayed(
-                              const Duration(milliseconds: 110),
-                            );
-                            if (sheetContext.mounted) {
-                              Navigator.of(sheetContext).pop();
-                            }
-                            onSelect(rows[i].$1);
-                          },
-                          onLongPress: onLongPress == null
-                              ? null
-                              : () {
-                                  // Flutter has no equivalent of Android's
-                                  // HapticFeedbackConstants.LONG_PRESS; heavy
-                                  // is the closest built-in analog.
-                                  Haptics.heavy();
-                                  Navigator.of(sheetContext).pop();
-                                  onLongPress(rows[i].$1);
-                                },
+                        _InView(
+                          active: rows[i].$3,
+                          child: _PickerRowTile(
+                            row: rows[i],
+                            theme: theme,
+                            onTap: () async {
+                              // Let the ripple show before the sheet goes away.
+                              await Future.delayed(
+                                const Duration(milliseconds: 110),
+                              );
+                              if (sheetContext.mounted) {
+                                Navigator.of(sheetContext).pop();
+                              }
+                              onSelect(rows[i].$1);
+                            },
+                            onLongPress: onLongPress == null
+                                ? null
+                                : () {
+                                    // Flutter has no equivalent of Android's
+                                    // HapticFeedbackConstants.LONG_PRESS; heavy
+                                    // is the closest built-in analog.
+                                    Haptics.heavy();
+                                    Navigator.of(sheetContext).pop();
+                                    onLongPress(rows[i].$1);
+                                  },
+                          ),
                         ),
                       ],
                     ],
@@ -95,6 +98,33 @@ Future<void> showPickerSheet(
       );
     },
   );
+}
+
+/// Scrolls the sheet down to the active row when it opens below the visible
+/// part; a list that fits stays put.
+class _InView extends StatefulWidget {
+  const _InView({required this.active, required this.child});
+
+  final bool active;
+  final Widget child;
+
+  @override
+  State<_InView> createState() => _InViewState();
+}
+
+class _InViewState extends State<_InView> {
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.active) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      Scrollable.ensureVisible(context, alignmentPolicy: ScrollPositionAlignmentPolicy.keepVisibleAtEnd);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
 }
 
 class _PickerRowTile extends StatelessWidget {

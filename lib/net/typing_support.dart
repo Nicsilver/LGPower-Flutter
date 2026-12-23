@@ -12,15 +12,13 @@ class TypingSupport {
   // version still gets a retry.
   static const maxAge = Duration(days: 3);
 
-  static String _markKey(Prefs prefs) {
-    final id = TvStore.activeId(prefs);
-    return id == null ? 'kbd_refused' : 'kbd_refused_$id';
-  }
+  static String _markKeyFor(String? id) => id == null ? 'kbd_refused' : 'kbd_refused_$id';
+  static String _versionKeyFor(String? id) => id == null ? 'tv_sw' : 'tv_sw_$id';
+  static String _markKey(Prefs prefs) => _markKeyFor(TvStore.activeId(prefs));
+  static String _versionKey(Prefs prefs) => _versionKeyFor(TvStore.activeId(prefs));
 
-  static String _versionKey(Prefs prefs) {
-    final id = TvStore.activeId(prefs);
-    return id == null ? 'tv_sw' : 'tv_sw_$id';
-  }
+  /// Every key holding something learned here about the TV saved as [id].
+  static List<String> keysFor(String? id) => [_markKeyFor(id), _versionKeyFor(id)];
 
   static String? softwareVersion(Prefs prefs) => prefs.getString(_versionKey(prefs));
 

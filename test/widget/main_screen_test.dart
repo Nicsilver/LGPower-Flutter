@@ -2,6 +2,8 @@
 // setVolume/setBrightness/watchPower/awaitPresence are all overridden) so
 // these run fast and hermetically, unlike protocol_test.dart which drives
 // the real fake TV rig.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -10,6 +12,7 @@ import 'package:wakelock_plus_platform_interface/messages.g.dart';
 
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tv_store.dart';
+import 'package:lgpower/net/picture_modes.dart';
 import 'package:lgpower/net/tv_discovery.dart';
 import 'package:lgpower/net/tv_ip_heal.dart';
 import 'package:lgpower/net/webos_client.dart';
@@ -101,6 +104,14 @@ class FakeWebOsClient extends WebOsClient {
 
   @override
   Future<int?> getBrightness() async => null;
+
+  final picturePickers = <Completer<(String?, List<PictureMode>)>>[];
+
+  @override
+  Future<(String?, List<PictureMode>)> getPicturePickerState() {
+    picturePickers.add(Completer());
+    return picturePickers.last.future;
+  }
 
   // Refreshed on every connect for the after-wake picker's cache; a real
   // call would open a socket to the fake address.
@@ -695,5 +706,44 @@ void main() {
     client.emit(const PresenceNeedsPairing());
     await tester.pump();
     expect(dotColor(), const Color(0xFFFF9800));
+  });
+  group('picture picker', () {
+    const List<PictureMode> modes = [('cinema', 'Cinema'), ('eco', 'Eco')];
+
+    testWidgets('a second tap during the wait opens no second sheet', (tester) async {
+      final prefs = await _freshPrefs();
+      final client = FakeWebOsClient(prefs);
+      await _pumpMainScreen(tester, prefs: prefs, client: client);
+
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      expect(client.picturePickers, hasLength(1));
+
+      client.picturePickers.single.complete(('cinema', modes));
+      await tester.pumpAndSettle();
+      expect(find.text('Eco'), findsOneWidget);
+
+      Navigator.of(tester.element(find.text('Eco'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      expect(client.picturePickers, hasLength(2));
+    });
+
+    testWidgets('no sheet after a TV switch during the wait', (tester) async {
+      final prefs = await _freshPrefs();
+      final first = TvStore.activeId(prefs)!;
+      await prefs.setTvIp('other-tv');
+      final second = TvStore.addFromLive(prefs, 'Other').id;
+      TvStore.switchTo(prefs, first);
+      final client = FakeWebOsClient(prefs);
+      await _pumpMainScreen(tester, prefs: prefs, client: client);
+
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      TvStore.switchTo(prefs, second);
+      client.picturePickers.single.complete(('cinema', modes));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Eco'), findsNothing);
+    });
   });
 }

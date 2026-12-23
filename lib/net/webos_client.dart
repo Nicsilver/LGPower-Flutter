@@ -740,10 +740,9 @@ class WebOsClient {
     // No mode means the TV is not answering, so there is nothing to wait for either.
     if (current != null) {
       if (memory.model == null) await ask.timeout(_modelWait, onTimeout: () {});
-      if (memory.needsOsRelease) {
-        final release = await _readOsRelease();
-        if (release != null && session.ip == tvIp) await memory.noteOsRelease(release);
-      }
+      // The session's address, so the answer belongs to the entry it is filed
+      // under even after a TV switch.
+      await memory.askOsRelease(() => _readOsRelease(session.ip));
     }
     // A TV switch while this ran would file one set's mode under the other.
     final sameTv = session.ip == tvIp && TvStore.activeId(prefs) == id;
@@ -753,17 +752,18 @@ class WebOsClient {
   /// The webOS version from the TV's greeting, which needs neither pairing nor
   /// a permission. It goes over a socket of its own because the greeting
   /// belongs before registration.
-  Future<String?> _readOsRelease() async {
+  Future<String?> _readOsRelease(String ip) async {
+    // _helloWait covers connect and reply together.
+    final spent = Stopwatch()..start();
     WebSocket? ws;
     try {
-      ws = await connectWithTimeout(_helloConnector, 'wss://$tvIp:3001', _helloWait);
+      ws = await connectWithTimeout(_helloConnector, 'wss://$ip:3001', _helloWait);
       final reply = ws.first;
       ws.add(jsonEncode({'id': 'hello', 'type': 'hello', 'payload': <String, dynamic>{}}));
-      final frame = jsonDecode(await reply.timeout(_helloWait) as String) as Map<String, dynamic>;
+      final frame = jsonDecode(await reply.timeout(_helloWait - spent.elapsed) as String) as Map<String, dynamic>;
       final release = (frame['payload'] as Map<String, dynamic>?)?['deviceOSReleaseVersion'];
       return release is String && release.isNotEmpty ? release : null;
     } catch (_) {
-      // Unplaced for now; the next time the picker opens asks again.
       return null;
     } finally {
       closeQuietly(ws);

@@ -417,10 +417,18 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
+  bool _picturePickerPending = false;
+
   Future<void> _openPicturePicker() async {
     Haptics.light();
-    final (current, modes) = await _controller.client.getPicturePickerState();
-    if (!mounted) return;
+    // The first opening can wait on the TV, and a second tap meanwhile must
+    // not stack another sheet.
+    if (_picturePickerPending) return;
+    _picturePickerPending = true;
+    final tv = TvStore.activeId(_controller.prefs);
+    final (current, modes) =
+        await _controller.client.getPicturePickerState().whenComplete(() => _picturePickerPending = false);
+    if (!mounted || TvStore.activeId(_controller.prefs) != tv) return;
     await showPickerSheet(
       context,
       title: 'Picture Mode',
