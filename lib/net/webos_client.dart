@@ -16,6 +16,7 @@ import '../core/wake_action.dart';
 import 'command_session.dart';
 import 'conn_report.dart';
 import 'keyboard.dart';
+import 'picture_modes.dart';
 import 'pointer_session.dart';
 import 'resume_check.dart';
 import 'ssap_messages.dart' show isSsapPermissionError;
@@ -711,6 +712,36 @@ class WebOsClient {
     if (reply is! CmdReplyOk) return null;
     final settings = reply.payload['settings'] as Map<String, dynamic>?;
     return settings?['pictureMode'] as String?;
+  }
+
+  static const _modelWait = Duration(milliseconds: 300);
+
+  /// The current picture mode and the modes this TV's menu has. The model name
+  /// is asked alongside the mode and remembered per TV; only a TV never asked
+  /// before gets a short wait for it.
+  Future<(String? current, List<PictureMode> modes)> getPicturePickerState() async {
+    if (tvIp.isEmpty) return (null, pictureModesFor(null, null));
+    final id = TvStore.activeId(prefs);
+    final key = id == null ? 'tv_model' : 'tv_model_$id';
+    final session = _commandSession();
+    String? fresh;
+    Future<void> askModel() async {
+      final reply = await session.send('ssap://system/getSystemInfo', timeoutSecs: 4);
+      final name = reply is CmdReplyOk ? reply.payload['modelName'] : null;
+      if (name is String && name.isNotEmpty && session.ip == tvIp) {
+        fresh = name;
+        await prefs.setString(key, name);
+      }
+    }
+
+    final ask = askModel();
+    final current = await getCurrentPictureMode();
+    // No mode means the TV is not answering, so there is nothing to wait for either.
+    if (current != null && prefs.getString(key) == null) {
+      await ask.timeout(_modelWait, onTimeout: () {});
+    }
+    final model = fresh ?? prefs.getString(key);
+    return (current, pictureModesFor(model, TypingSupport.softwareVersion(prefs), current));
   }
 
   Future<Result> setPictureMode(String mode) => _lunaRequest(
@@ -1481,18 +1512,6 @@ class WebOsClient {
       CmdReplyErr(:final message) => CmdError(message),
     };
   }
-
-  static const List<(String, String)> pictureModes = [
-    ('vivid', 'Vivid'),
-    ('normal', 'Standard'),
-    ('eco', 'Eco'),
-    ('cinema', 'Cinema'),
-    ('expert1', 'Expert (Bright Room)'),
-    ('expert2', 'Expert (Dark Room)'),
-    ('game', 'Game Optimizer'),
-    ('filmMaker', 'Filmmaker Mode'),
-    ('sports', 'Sports'),
-  ];
 
   static const List<(String, String)> soundModes = [
     ('standard', 'Standard'),

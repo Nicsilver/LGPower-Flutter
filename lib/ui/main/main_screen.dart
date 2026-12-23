@@ -419,13 +419,13 @@ class _MainScreenState extends State<MainScreen>
 
   Future<void> _openPicturePicker() async {
     Haptics.light();
-    final current = await _controller.client.getCurrentPictureMode();
+    final (current, modes) = await _controller.client.getPicturePickerState();
     if (!mounted) return;
     await showPickerSheet(
       context,
       title: 'Picture Mode',
       rows: [
-        for (final mode in WebOsClient.pictureModes)
+        for (final mode in modes)
           (mode.$1, mode.$2, mode.$1 == current),
       ],
       onSelect: (id) => unawaited(
