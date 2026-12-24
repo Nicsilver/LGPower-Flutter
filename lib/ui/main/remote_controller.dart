@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../../core/haptics.dart';
+import '../../core/play_toggle.dart';
 import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
 import '../../core/tv_store.dart';
@@ -58,6 +59,11 @@ class RemoteController extends ChangeNotifier {
   bool _discovering = false;
   bool _watching = false;
   void Function()? _stopWatching;
+
+  PlayToggle _playToggle = PlayToggle();
+  String? _playToggleIp;
+  void Function()? _stopMediaWatch;
+  int _mediaWatchGen = 0;
 
   bool _levelsPollActive = false;
   Timer? _levelsPollTimer;
@@ -142,6 +148,7 @@ class RemoteController extends ChangeNotifier {
     _watching = false;
     _stopWatching?.call();
     _stopWatching = null;
+    _stopPlayStateWatch();
     _stopLevelsPoll();
   }
 
@@ -198,6 +205,7 @@ class RemoteController extends ChangeNotifier {
     // reconnecting beside the new one.
     _stopWatching?.call();
     _stopWatching = null;
+    _stopPlayStateWatch();
     if (client.tvIp.isEmpty) {
       status = TvStatus.searching;
       _notify();
@@ -209,6 +217,7 @@ class RemoteController extends ChangeNotifier {
     // instead of after the "TV is on" report; it registers once the command
     // session has.
     client.warmPointer();
+    _startPlayStateWatch();
     _stopWatching = client.watchPower((p) {
       _applyPresence(p);
       _heal.onPresence(p, neverOpened: client.unreachableNeverOpened, onMoved: () {
@@ -217,6 +226,27 @@ class RemoteController extends ChangeNotifier {
         if (_watching && !_disposed) startWatching();
       });
     });
+  }
+
+  void _startPlayStateWatch() {
+    // Another TV's state and last key say nothing about this one
+    if (_playToggleIp != client.tvIp) {
+      _playToggle = PlayToggle();
+      _playToggleIp = client.tvIp;
+    }
+    final watch = ++_mediaWatchGen;
+    _stopMediaWatch = client.watchForegroundMedia((payload) {
+      // An answer that outlives its watch may be another TV's
+      if (watch == _mediaWatchGen) _playToggle.report(payload);
+    });
+  }
+
+  void _stopPlayStateWatch() {
+    _stopMediaWatch?.call();
+    _stopMediaWatch = null;
+    _mediaWatchGen++;
+    // Whatever it last said can be out of date by the time the screen is back
+    _playToggle.report(null);
   }
 
   Future<void> _autoDiscover() async {
@@ -334,6 +364,28 @@ class RemoteController extends ChangeNotifier {
   /// Every plain pointer-socket key press (spec §3.2 of the protocol spec):
   /// d-pad, OK, Home, Back/Exit, Menu, colours, numpad tiles, CH rocker.
   Future<void> pressSimple(String key) => sendCommand(() => client.pressKey(key));
+
+  // ---------------------------------------------------------------------
+  // Play / pause
+  // ---------------------------------------------------------------------
+
+  Future<void> tapPlayPause() => _sendPlayKey(_playToggle.press());
+
+  /// The media row's own Play and Pause, which the toggle has to know about.
+  Future<void> pressPlayKey(String key) {
+    _playToggle.sent(key);
+    return _sendPlayKey(key);
+  }
+
+  Future<void> _sendPlayKey(String key) {
+    // The TV can be switched while the key is on its way
+    final toggle = _playToggle;
+    return sendCommand(() async {
+      final result = await client.pressKey(key);
+      toggle.settled(key, delivered: result is Success);
+      return result;
+    });
+  }
 
   // ---------------------------------------------------------------------
   // Power (spec §4, protocol spec §5)

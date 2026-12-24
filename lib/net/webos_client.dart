@@ -26,6 +26,7 @@ import 'ws_connect.dart';
 
 const String _powerStateUri =
     'ssap://com.webos.service.tvpower/power/getPowerState';
+const _foregroundMediaUri = 'ssap://com.webos.media/getForegroundAppInfo';
 
 /// Outcome of a fire-and-forget SSAP command. Named `CmdError` rather than
 /// `Error` to avoid shadowing `dart:core`'s `Error`.
@@ -1021,6 +1022,42 @@ class WebOsClient {
       _kbdFocus = KeyboardFocus.unknown;
       _kbdTextLength = -1;
       if (id != null) session.unsubscribe(id);
+    };
+  }
+
+  /// Passes every getForegroundAppInfo answer to [listener], null when the TV
+  /// rejects the call or the session ends. Returns a stop function that
+  /// unsubscribes.
+  void Function() watchForegroundMedia(void Function(Map<String, dynamic>?) listener) {
+    var stopped = false;
+    Timer? retry;
+    void Function()? unsubscribe;
+    void attach() {
+      if (stopped) return;
+      // Rides the power watcher's session, so this never connects on its own
+      final session = _sharedCommandSession;
+      final id = session != null && session.state == CmdState.ready && session.ip == tvIp
+          ? session.subscribe(_foregroundMediaUri, listener)
+          : null;
+      if (session == null || id == null) {
+        // Short: a press right after opening the app should already have the state
+        retry = Timer(const Duration(milliseconds: 250), attach);
+        return;
+      }
+      unsubscribe = () => session.unsubscribe(id);
+      unawaited(session.awaitDeath().then((_) {
+        if (stopped) return;
+        session.unsubscribe(id);
+        listener(null);
+        attach();
+      }));
+    }
+
+    attach();
+    return () {
+      stopped = true;
+      retry?.cancel();
+      unsubscribe?.call();
     };
   }
 

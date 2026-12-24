@@ -245,6 +245,7 @@ abstract final class TestLog {
     'Input': 'input',
     'Power': 'power',
     'Keyboard': 'keyboard',
+    'Play/Pause': 'play_pause',
     'Settings': 'settings',
     'App Settings': 'app_settings',
     'Touchpad': 'touchpad',

@@ -364,8 +364,8 @@ class TouchpadButton extends StatelessWidget {
       onPointerUp: (_) => controller.onButtonUp(),
       onPointerCancel: (_) => controller.onButtonUp(),
       child: Container(
-        width: 72,
-        height: 72,
+        width: 68,
+        height: 68,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: theme.circleBtnBg, shape: BoxShape.circle),
         child: Semantics(

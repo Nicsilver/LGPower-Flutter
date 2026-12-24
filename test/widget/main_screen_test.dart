@@ -19,6 +19,7 @@ import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/theme/theme_manager.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
+import 'package:lgpower/ui/main/widgets/circle_button.dart';
 import 'package:lgpower/ui/main/widgets/dpad.dart';
 import 'package:lgpower/ui/main/widgets/level_pill.dart';
 import 'package:lgpower/ui/main/widgets/numpad_page.dart';
@@ -68,6 +69,23 @@ class FakeWebOsClient extends WebOsClient {
     };
   }
 
+  /// One per watch started, stopped ones included.
+  final mediaListeners = <void Function(Map<String, dynamic>?)>[];
+  int mediaStops = 0;
+  Result keyResult = const Success();
+
+  void media(String playState) => mediaListeners.last({
+    'foregroundAppInfo': [
+      {'appId': 'youtube', 'playState': playState},
+    ],
+  });
+
+  @override
+  void Function() watchForegroundMedia(void Function(Map<String, dynamic>?) listener) {
+    mediaListeners.add(listener);
+    return () => mediaStops++;
+  }
+
   @override
   void resetConnection() => resets++;
 
@@ -80,7 +98,7 @@ class FakeWebOsClient extends WebOsClient {
   @override
   Future<Result> pressKey(String keyCode, {Object? hold}) async {
     pressedKeys.add(keyCode);
-    return const Success();
+    return keyResult;
   }
 
   final List<int> setVolumeCalls = [];
@@ -204,6 +222,7 @@ void main() {
       'Power',
       'Touchpad',
       'Keyboard',
+      'Play/Pause',
       'Home',
       'Mute',
       'Input',
@@ -512,6 +531,94 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Volume Up'));
       await tester.pump();
       expect(find.byType(TouchpadPad), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  group('play/pause', () {
+    Future<FakeWebOsClient> pumped(WidgetTester tester) async {
+      final prefs = await _freshPrefs();
+      final client = FakeWebOsClient(prefs);
+      await _pumpMainScreen(tester, prefs: prefs, client: client);
+      return client;
+    }
+
+    Future<void> press(WidgetTester tester, String label) async {
+      await tester.tap(find.bySemanticsLabel(label).first);
+      await tester.pump();
+    }
+
+    testWidgets('sends the opposite of what the TV reports, else takes turns', (tester) async {
+      final handle = tester.ensureSemantics();
+      final client = await pumped(tester);
+      await press(tester, 'Play/Pause');
+      await press(tester, 'Play/Pause');
+      client.media('playing');
+      await press(tester, 'Play/Pause');
+      client.media('paused');
+      await press(tester, 'Play/Pause');
+      expect(client.pressedKeys, ['PAUSE', 'PLAY', 'PAUSE', 'PLAY']);
+      handle.dispose();
+    });
+
+    testWidgets('a press that failed leaves the state as it was', (tester) async {
+      final handle = tester.ensureSemantics();
+      final client = await pumped(tester);
+      client.media('paused');
+      client.keyResult = const CmdError('Timeout');
+      await press(tester, 'Play/Pause');
+      client.keyResult = const Success();
+      await press(tester, 'Play/Pause');
+      expect(client.pressedKeys, ['PLAY', 'PLAY']);
+      await tester.pump(const Duration(seconds: 5));
+      handle.dispose();
+    });
+
+    testWidgets('the media row\'s Play counts as the last key sent', (tester) async {
+      final handle = tester.ensureSemantics();
+      final client = await pumped(tester);
+      client.media('paused');
+      await press(tester, 'Media keys');
+      await press(tester, 'Play');
+      await tester.tapAt(const Offset(5, 300));
+      await tester.pump();
+      await press(tester, 'Play/Pause');
+      expect(client.pressedKeys, ['PLAY', 'PAUSE']);
+      handle.dispose();
+    });
+
+    testWidgets('the Media button lights up only while its row is open', (tester) async {
+      final handle = tester.ensureSemantics();
+      await pumped(tester);
+      final theme = AppTheme.of(tester.element(find.byType(MainScreen)));
+      Color fill() => tester
+          .widget<CircleButton>(find.widgetWithText(CircleButton, 'Media'))
+          .color;
+      expect(fill(), theme.circleBtnBg);
+      await press(tester, 'Media keys');
+      expect(fill(), theme.primaryText);
+      await tester.tapAt(const Offset(5, 300));
+      await tester.pump();
+      expect(fill(), theme.circleBtnBg);
+      handle.dispose();
+    });
+
+    testWidgets('a stopped watch is not listened to', (tester) async {
+      final handle = tester.ensureSemantics();
+      final client = await pumped(tester);
+      final old = client.mediaListeners.single;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(client.mediaStops, 1);
+      expect(client.mediaListeners.length, 2);
+      old({
+        'foregroundAppInfo': [
+          {'appId': 'youtube', 'playState': 'paused'},
+        ],
+      });
+      await press(tester, 'Play/Pause');
+      expect(client.pressedKeys, ['PAUSE']);
       handle.dispose();
     });
   });

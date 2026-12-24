@@ -753,68 +753,89 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Widget _powerRow(ThemeConfig theme) {
+    final gap = SizedBox(width: MainDims.powerRowGap(context));
+    // Flexible: at large font sizes a label wraps instead of overflowing the row
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
-      crossAxisAlignment: CrossAxisAlignment.center,
+      // A wrapped label must not lift its button
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        CircleButton(
-          circleKey: _powerKey,
-          size: 72,
-          color: const Color(0xFFE53935),
-          label: 'Power',
-          labelColor: theme.secondaryText,
-          labelFontSize: 11,
-          labelTopMargin: 5,
-          semanticLabel: 'Power',
-          onTap: () => unawaited(_controller.tapPower()),
-          onLongPress: _hasIrEmitter ? _onPowerLongPress : null,
-          child: const AppIcon('ic_power', size: 24),
+        Flexible(
+          child: CircleButton(
+            circleKey: _powerKey,
+            size: 68,
+            color: const Color(0xFFE53935),
+            label: 'Power',
+            labelColor: theme.secondaryText,
+            labelFontSize: 11,
+            labelTopMargin: 5,
+            semanticLabel: 'Power',
+            onTap: () => unawaited(_controller.tapPower()),
+            onLongPress: _hasIrEmitter ? _onPowerLongPress : null,
+            child: const AppIcon('ic_power', size: 24),
+          ),
         ),
-        const SizedBox(width: 28),
-        if (_controller.padInsteadOfDpad)
-          CircleButton(
-            circleKey: _dpadKey,
-            size: 72,
+        gap,
+        Flexible(
+          child: _controller.padInsteadOfDpad
+              ? CircleButton(
+                  circleKey: _dpadKey,
+                  size: 68,
+                  color: theme.circleBtnBg,
+                  label: 'D-pad',
+                  labelColor: theme.secondaryText,
+                  labelTopMargin: 5,
+                  semanticLabel: 'D-pad',
+                  onTap: () {
+                    Haptics.light();
+                    if (!_dpadJustDismissed) setState(() => _dpadSwapped = true);
+                  },
+                  child: AppIcon('ic_dpad', size: 28, color: theme.circleBtnIconTint),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    TouchpadButton(key: _touchpadKey, controller: _touchpad),
+                    const SizedBox(height: 5),
+                    Text(
+                      'Touchpad',
+                      style: TextStyle(fontSize: 11, color: theme.secondaryText),
+                    ),
+                  ],
+                ),
+        ),
+        gap,
+        Flexible(
+          child: CircleButton(
+            circleKey: _keyboardKey,
+            size: 68,
             color: theme.circleBtnBg,
-            label: 'D-pad',
+            label: 'Keyboard',
             labelColor: theme.secondaryText,
             labelTopMargin: 5,
-            semanticLabel: 'D-pad',
+            semanticLabel: 'Keyboard',
             onTap: () {
               Haptics.light();
-              if (!_dpadJustDismissed) setState(() => _dpadSwapped = true);
+              unawaited(showKeyboardSheet(context, _controller));
             },
-            child: AppIcon('ic_dpad', size: 28, color: theme.circleBtnIconTint),
-          )
-        else
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TouchpadButton(key: _touchpadKey, controller: _touchpad),
-              const SizedBox(height: 5),
-              Text(
-                'Touchpad',
-                style: TextStyle(fontSize: 11, color: theme.secondaryText),
-              ),
-            ],
+            child: AppIcon(
+              'ic_keyboard',
+              size: 28,
+              color: theme.circleBtnIconTint,
+            ),
           ),
-        const SizedBox(width: 28),
-        CircleButton(
-          circleKey: _keyboardKey,
-          size: 72,
-          color: theme.circleBtnBg,
-          label: 'Keyboard',
-          labelColor: theme.secondaryText,
-          labelTopMargin: 5,
-          semanticLabel: 'Keyboard',
-          onTap: () {
-            Haptics.light();
-            unawaited(showKeyboardSheet(context, _controller));
-          },
-          child: AppIcon(
-            'ic_keyboard',
-            size: 28,
-            color: theme.circleBtnIconTint,
+        ),
+        gap,
+        Flexible(
+          child: CircleButton(
+            size: 68,
+            color: theme.circleBtnBg,
+            label: 'Play/Pause',
+            labelColor: theme.secondaryText,
+            labelTopMargin: 5,
+            semanticLabel: 'Play/Pause',
+            onTap: () => unawaited(_controller.tapPlayPause()),
+            child: AppIcon('ic_play_pause', size: 28, color: theme.circleBtnIconTint),
           ),
         ),
       ],
@@ -928,6 +949,7 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Widget _backMenuRow(ThemeConfig theme, MainDims dims) {
+    final mediaOpen = _slideRow == _SlideRow.media;
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -951,8 +973,12 @@ class _MainScreenState extends State<MainScreen>
               theme: theme,
               circleKey: _mediaKey,
               size: 52,
-              icon: 'ic_media',
+              icon: 'ic_film',
               iconSize: 28,
+              // Inverted from the theme: on light themes the resting button
+              // is already white, so a fixed white would not show
+              background: mediaOpen ? theme.primaryText : theme.circleBtnBg,
+              iconColor: mediaOpen ? theme.windowBg : theme.circleBtnIconTint,
               label: 'Media',
               semanticLabel: 'Media keys',
               labelTopMargin: 4,
@@ -1203,7 +1229,11 @@ class _MainScreenState extends State<MainScreen>
       iconSize: 24,
       label: label,
       semanticLabel: semantic ?? label,
-      onTap: () => unawaited(_controller.pressSimple(keyCode)),
+      onTap: () => unawaited(
+        keyCode == 'PLAY' || keyCode == 'PAUSE'
+            ? _controller.pressPlayKey(keyCode)
+            : _controller.pressSimple(keyCode),
+      ),
     );
   }
 }

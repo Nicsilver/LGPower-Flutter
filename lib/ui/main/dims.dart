@@ -46,6 +46,10 @@ class MainDims {
     dpadBottomGap: 126,
   );
 
+  /// Four 68dp power-row buttons have to fit 360dp minus [mainPadH].
+  static double powerRowGap(BuildContext context) =>
+      MediaQuery.of(context).size.shortestSide >= 380 ? 22 : 16;
+
   static MainDims of(BuildContext context) {
     final shortestSide = MediaQuery.of(context).size.shortestSide;
     // The full row needs 406dp with padding; 400dp phones clipped the right pill.
