@@ -243,6 +243,11 @@ class TouchpadController extends ChangeNotifier {
     padPointerUp(id);
   }
 
+  void overlayPointerCancel(int id) {
+    if (!isLocked) return;
+    padPointerCancel(id);
+  }
+
   // The gesture handling itself, shared by the locked overlay and the pad
   // that replaces the d-pad.
   void padPointerDown(int id, Offset global) {
@@ -301,8 +306,12 @@ class TouchpadController extends ChangeNotifier {
     if (_overlayDragging) _queueMove(dx * _dpr, dy * _dpr, timeStamp);
   }
 
-  /// [click] false lets a lone resting finger leave without it counting as a tap.
-  void padPointerUp(int id, {bool click = true}) {
+  void padPointerUp(int id) => _padPointerGone(id, click: true);
+
+  /// The system took the touch, for Back or its own swipes: not a tap.
+  void padPointerCancel(int id) => _padPointerGone(id, click: false);
+
+  void _padPointerGone(int id, {required bool click}) {
     final wasSingle = _pointers.length == 1;
     flushMoves();
     _pointers.remove(id);
@@ -388,7 +397,6 @@ class TouchpadPad extends StatelessWidget {
     required this.controller,
     this.size,
     this.radius = 28,
-    this.clickOnCancel = true,
   });
 
   /// Null in a picture of a layout, where nothing can be pressed.
@@ -397,10 +405,6 @@ class TouchpadPad extends StatelessWidget {
   /// The side of a square pad; null fills the room there is.
   final double? size;
   final double radius;
-
-  /// False where the pad comes within the Back gesture's reach of a screen edge:
-  /// Android cancels the touch it takes as Back, and that must not click the TV.
-  final bool clickOnCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -423,7 +427,7 @@ class TouchpadPad extends StatelessWidget {
         },
         onPointerMove: (e) => controller?.padPointerMove(e.pointer, e.position, e.timeStamp),
         onPointerUp: (e) => controller?.padPointerUp(e.pointer),
-        onPointerCancel: (e) => controller?.padPointerUp(e.pointer, click: clickOnCancel),
+        onPointerCancel: (e) => controller?.padPointerCancel(e.pointer),
         child: Semantics(
           label: 'Touchpad',
           child: Container(
@@ -474,7 +478,7 @@ class TouchpadOverlayLayer extends StatelessWidget {
                   onPointerDown: (e) => controller.overlayPointerDown(e.pointer, e.position),
                   onPointerMove: (e) => controller.overlayPointerMove(e.pointer, e.position, e.timeStamp),
                   onPointerUp: (e) => controller.overlayPointerUp(e.pointer),
-                  onPointerCancel: (e) => controller.overlayPointerUp(e.pointer),
+                  onPointerCancel: (e) => controller.overlayPointerCancel(e.pointer),
                   child: AnimatedBuilder(
                     animation: controller.reveal,
                     builder: (context, _) => CustomPaint(

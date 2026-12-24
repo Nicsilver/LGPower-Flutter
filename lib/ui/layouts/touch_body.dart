@@ -30,7 +30,7 @@ class TouchBody extends StatelessWidget {
           Expanded(
             child: BackGestureExclusion(
               enabled: host.touchpad != null,
-              child: TouchpadPad(controller: host.touchpad, radius: tileRadius, clickOnCancel: false),
+              child: TouchpadPad(controller: host.touchpad, radius: tileRadius),
             ),
           ),
           above,

@@ -133,6 +133,18 @@ void main() {
       expect(h.frames, ['click']);
     });
 
+    testWidgets('a touch the system takes away does not click', (tester) async {
+      final h = await _pumpLockedPad(tester);
+      final g = await tester.startGesture(const Offset(200, 600));
+      await g.cancel();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.frames, isEmpty);
+
+      await tester.tapAt(const Offset(200, 600));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.frames, ['click']);
+    });
+
     // The first finger up leaves one on the glass; lifting that one ends the
     // scroll, it is not a tap.
     testWidgets('lifting the fingers after a two-finger scroll does not click', (tester) async {
@@ -249,6 +261,18 @@ void main() {
 
     testWidgets('a tap clicks once', (tester) async {
       final (h, _) = await pumpEmbedded(tester);
+      await tester.tap(find.byType(TouchpadPad));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.frames, ['click']);
+    });
+
+    testWidgets('a touch the system takes away does not click', (tester) async {
+      final (h, _) = await pumpEmbedded(tester);
+      final g = await tester.startGesture(tester.getCenter(find.byType(TouchpadPad)));
+      await g.cancel();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(h.frames, isEmpty);
+
       await tester.tap(find.byType(TouchpadPad));
       await tester.pump(const Duration(milliseconds: 50));
       expect(h.frames, ['click']);
