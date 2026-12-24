@@ -60,6 +60,168 @@ const slabShares = [30, 42, 30, 20, 26];
 final slabsMinHeight =
     (slabShares.reduce((a, b) => a + b) / 10 * 28).floor() + (slabShares.length - 1) * slabsGap;
 
+/// [h] between the sizes drawn for the three reference phones, flat beyond them.
+int _along(int h, int short, int mid, int tall) => switch (h) {
+  <= 709 => short,
+  <= 757 => short + (mid - short) * (h - 709) ~/ (757 - 709),
+  <= 842 => mid + (tall - mid) * (h - 757) ~/ (842 - 757),
+  _ => tall,
+};
+
+/// How many shortcut tiles each row holds: one row up to 3, then two that fill
+/// edge to edge.
+List<int> shortcutRows(int count, {required int most, required int columns}) {
+  final n = math.min(count, most);
+  if (n <= 0) return const [];
+  final perRow = n <= 2 || (n <= 3 && columns > 2) ? n : (n + 1) ~/ 2;
+  return [for (var i = 0; i < n; i += perRow) math.min(perRow, n - i)];
+}
+
+const streamCornerKey = 60;
+const tileGap = 10;
+const _cornerAir = 4;
+const _gap = 14;
+
+/// The widest circle a box [width] wide can hold with a round key still clear of
+/// it in each corner.
+int dialBetweenCorners(int width) {
+  const key = streamCornerKey ~/ 2;
+  final across = width ~/ 2 - key;
+  return (across * across ~/ (2 * key + _cornerAir) - _cornerAir).clamp(0, width);
+}
+
+const _streamDialMin = 232;
+const _streamTileMin = 56;
+const _streamVolumeMin = 56;
+const _streamStripMin = 72;
+const _streamStripMax = 200;
+
+typedef StreamSizes = ({int tile, int dial, int volume, int strip});
+
+int streamMinHeight(int rows) =>
+    rows * _streamTileMin +
+    (rows - 1) * tileGap +
+    _streamDialMin +
+    _streamVolumeMin +
+    _streamStripMin +
+    3 * _gap;
+
+/// [width] is the whole screen's, [rows] how many rows of shortcut tiles there
+/// are (at least 1).
+StreamSizes streamSizes(int width, int height, {required int rows}) {
+  final content = width - 32;
+  var tile = rows == 1 ? _along(height, 84, 92, 112) : _along(height, 74, 84, 106);
+  var volume = rows == 1 ? _along(height, 104, 112, 128) : _along(height, 92, 96, 108);
+  final wanted = rows == 1
+      ? math.min(_along(height, 340, 364, 380), content)
+      : math.min(_along(height, 300, 316, 332), content - 48);
+  var dial = math.min(wanted, dialBetweenCorners(content));
+  int left() => height - rows * tile - (rows - 1) * tileGap - dial - volume - 3 * _gap;
+  // Short of room, the dial gives up height first, then the tiles and the slider
+  if (left() < _streamStripMin) {
+    dial = math.max(math.min(dial, _streamDialMin), dial - (_streamStripMin - left()));
+  }
+  if (left() < _streamStripMin) {
+    volume = math.max(_streamVolumeMin, volume - (_streamStripMin - left()));
+    if (left() < _streamStripMin) {
+      tile = math.max(_streamTileMin, tile - (_streamStripMin - left() + rows - 1) ~/ rows);
+    }
+  }
+  return (tile: tile, dial: dial, volume: volume, strip: left().clamp(_streamStripMin, _streamStripMax));
+}
+
+const handTop = 84;
+const handVolume = 72;
+const _handDialMin = 200;
+const _handKeysMin = 72;
+const _handTileMin = 52;
+const _handBottomMin = 72;
+
+typedef HandSizes = ({int tile, int dial, int keys, int bottom});
+
+int handMinHeight(int rows) =>
+    handTop +
+    rows * _handTileMin +
+    (rows - 1) * tileGap +
+    _handKeysMin +
+    _handDialMin +
+    _handBottomMin +
+    4 * _gap;
+
+/// The dial and slider row is as tall as the dial is wide; the three small keys
+/// get what is left.
+HandSizes handSizes(int width, int height, {required int rows}) {
+  var tile = rows == 1
+      ? _along(height, 92, 106, 130)
+      : width < 400
+      ? 56
+      : 58;
+  var dial = math.max(_handDialMin, width - 32 - handVolume - _gap);
+  var bottom = _along(height, 100, 112, 124);
+  int left() => height - handTop - rows * tile - (rows - 1) * tileGap - dial - bottom - 4 * _gap;
+  if (left() < _handKeysMin) dial = math.max(_handDialMin, dial - (_handKeysMin - left()));
+  if (left() < _handKeysMin) {
+    tile = math.max(_handTileMin, tile - (_handKeysMin - left() + rows - 1) ~/ rows);
+    bottom = math.max(_handBottomMin, bottom - math.max(0, _handKeysMin - left()));
+  }
+  return (tile: tile, dial: dial, keys: math.max(_handKeysMin, left()), bottom: bottom);
+}
+
+const _liveDialMin = 150;
+const _livePadMin = 4 * 48 + 3 * 8;
+const liveKeys = 88;
+const liveKeysGap = 12;
+const liveMinHeight = _liveDialMin + liveKeysGap + liveKeys + _gap + _livePadMin;
+
+/// The dial's height; the number pad under it takes whatever is left, so it is
+/// what gives on a small screen.
+int liveDial(int width, int height) => math.max(
+  _liveDialMin,
+  math.min(width - 192, height - liveKeysGap - liveKeys - _gap - _livePadMin),
+);
+
+/// A number typed after [shown], as the channel display echoes it: four digits
+/// at most.
+String typedAfter(String shown, String key) => (shown.length >= 4 ? '' : shown) + key;
+
+/// A touch shorter than this is a tap.
+const tapTime = Duration(milliseconds: 300);
+
+enum TouchGesture {
+  /// Too soon to tell.
+  waiting,
+
+  /// A finger left lying there: it can still swipe, but lifting it is no longer
+  /// a tap.
+  resting,
+  ok,
+  swipeUp(DialArrow.up),
+  swipeRight(DialArrow.right),
+  swipeDown(DialArrow.down),
+  swipeLeft(DialArrow.left);
+
+  const TouchGesture([this.arrow]);
+
+  final DialArrow? arrow;
+
+  static TouchGesture swipe(DialArrow arrow) => values.firstWhere((g) => g.arrow == arrow);
+}
+
+/// What a touch that has not yet been decided amounts to, [held] after it came
+/// down and [dx], [dy] from where it did. [TouchGesture.ok] and a swipe are
+/// final for that touch.
+TouchGesture touchGesture(
+  double dx,
+  double dy,
+  Duration held, {
+  required bool lifted,
+  required double slop,
+}) {
+  if (math.sqrt(dx * dx + dy * dy) > slop) return TouchGesture.swipe(dialArrow(dx, dy));
+  if (held >= tapTime) return TouchGesture.resting;
+  return lifted ? TouchGesture.ok : TouchGesture.waiting;
+}
+
 /// The height each of [rows] rows of pictures can have so that [content], drawn
 /// with them [now] high, fits [room].
 double fittedPicture(
