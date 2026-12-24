@@ -56,8 +56,9 @@ class _LayoutSliderState extends State<LayoutSlider> {
     setState(() => _pressedStart = pos < length / 2);
   }
 
+  // A finger still down when this is taken away goes on reporting to it
   void _move(PointerMoveEvent event, double length) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     final pos = _pos(event.localPosition);
     if (_gesture.travel(pos, swipeEnabled: widget.host.controller.volumeSwipe)) {
       setState(() => _pressedStart = null);
@@ -70,7 +71,7 @@ class _LayoutSliderState extends State<LayoutSlider> {
   }
 
   void _up(PointerUpEvent event, double length) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     final controller = widget.host.controller;
     final pos = _pos(event.localPosition);
     final dragged = _gesture.dragging;
@@ -93,10 +94,16 @@ class _LayoutSliderState extends State<LayoutSlider> {
   }
 
   void _cancel(PointerCancelEvent event) {
-    if (event.pointer != _pointer) return;
+    if (!mounted || event.pointer != _pointer) return;
     final draggedTo = _dragLevel;
     _finish();
     if (draggedTo != null) widget.host.controller.volumeDragEnd(draggedTo);
+  }
+
+  @override
+  void dispose() {
+    if (_dragLevel != null) widget.host.controller.volumeDragDropped();
+    super.dispose();
   }
 
   void _finish() {

@@ -224,6 +224,37 @@ void main() {
     });
   }
 
+  for (final (name, layout, control) in [
+    ('the dial', RemoteLayout.bigDial, 'Up'),
+    ('a slab', RemoteLayout.slabs, 'Up'),
+  ]) {
+    testWidgets('$name taken away mid-press lets go and ignores the finger', (tester) async {
+      final rig = await _pump(tester, layout);
+      final finger = await tester.startGesture(tester.getCenter(find.bySemanticsLabel(control)));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await finger.moveBy(const Offset(0, 60));
+      await finger.up();
+      await tester.pump(const Duration(seconds: 1));
+      expect(tester.takeException(), isNull);
+      expect(rig.keys, ['UP']);
+    });
+  }
+
+  testWidgets('a slider taken away mid-drag stops sending', (tester) async {
+    final rig = await _pump(tester, RemoteLayout.bigDial);
+    final finger = await tester.startGesture(tester.getCenter(find.byType(LayoutSlider)));
+    await finger.moveBy(const Offset(40, 0));
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.pumpWidget(const SizedBox.shrink());
+    final level = rig.controller.currentVolume;
+    await finger.moveBy(const Offset(60, 0));
+    await finger.up();
+    // A send timer left running would fail the test as still pending
+    await tester.pump(const Duration(seconds: 1));
+    expect(tester.takeException(), isNull);
+    expect(rig.controller.currentVolume, level);
+  });
+
   testWidgets('a standing slider fills upwards and steps at its ends', (tester) async {
     final (prefs, _) = await savedTvs(['TV']);
     final rig = _Rig(prefs);

@@ -707,6 +707,15 @@ class RemoteController extends ChangeNotifier {
     }());
   }
 
+  /// The slider went away under the finger. No last level is sent: the TV may
+  /// have been switched meanwhile.
+  void volumeDragDropped() {
+    _volumeDragging = false;
+    _volumeSendTimer?.cancel();
+    _volumeSendTimer = null;
+    _scheduleVolumeRefresh(const Duration(milliseconds: 200));
+  }
+
   void _scheduleVolumeRefresh(Duration delay) {
     _volumeRefreshTimer?.cancel();
     _volumeRefreshTimer = Timer(delay, () {

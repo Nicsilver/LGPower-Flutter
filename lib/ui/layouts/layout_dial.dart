@@ -62,14 +62,15 @@ class _LayoutDialState extends State<LayoutDial> {
     });
   }
 
-  // The page takes over a finger that travels, so the key lets go
+  // The page takes over a finger that travels, so the key lets go. A finger still
+  // down when this is taken away goes on reporting to it.
   void _move(PointerMoveEvent event) {
-    if (event.pointer != _pointer || Scrollable.maybeOf(context) == null) return;
+    if (!mounted || event.pointer != _pointer || Scrollable.maybeOf(context) == null) return;
     if ((event.position.dy - _startY).abs() > kTouchSlop) _release();
   }
 
   void _up(PointerEvent event) {
-    if (event.pointer == _pointer) _release();
+    if (mounted && event.pointer == _pointer) _release();
   }
 
   void _release() {
