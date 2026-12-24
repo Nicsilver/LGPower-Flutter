@@ -314,9 +314,11 @@ class RemoteController extends ChangeNotifier {
     _appReport = null;
   }
 
+  // The user's own names win, so a name already on screen does not change once
+  // the TV's app list arrives
   Map<String, String> get _knownApps => {
-    for (final app in shortcuts) app.id: app.title,
     ..._appTitles,
+    for (final app in shortcuts) app.id: app.title,
   };
 
   void _nowPlayingChanged() {

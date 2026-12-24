@@ -519,6 +519,24 @@ void main() {
       await unmount(tester);
     });
 
+    testWidgets('keeps the shortcut\'s name once the TV\'s app list arrives', (tester) async {
+      final (prefs, _) = await savedTvs(['LG TV'], layouts: {'LG TV': RemoteLayout.oneHand});
+      final client = await remote(tester, prefs);
+      client.apps = const [TvApp('youtube.leanback.v4', 'YouTube AdFree'), TvApp('io.strem.tv', 'Stremio')];
+      client.emit(const PresenceReported('Active', null));
+      await tester.pump();
+      // An app nothing else names makes the remote ask for the list
+      client.front('io.strem.tv');
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Stremio'), findsOneWidget);
+      client.front('youtube.leanback.v4');
+      await tester.pump();
+      expect(find.text('YouTube AdFree'), findsNothing);
+      expect(find.text('YouTube'), findsNWidgets(2));
+      await unmount(tester);
+    });
+
     testWidgets('is asked for only while One hand is on screen', (tester) async {
       final (prefs, _) = await savedTvs(
         ['Living room', 'Bedroom'],
