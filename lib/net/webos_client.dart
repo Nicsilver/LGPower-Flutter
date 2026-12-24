@@ -27,6 +27,7 @@ import 'ws_connect.dart';
 const String _powerStateUri =
     'ssap://com.webos.service.tvpower/power/getPowerState';
 const _foregroundMediaUri = 'ssap://com.webos.media/getForegroundAppInfo';
+const _foregroundAppUri = 'ssap://com.webos.applicationManager/getForegroundAppInfo';
 
 /// Outcome of a fire-and-forget SSAP command. Named `CmdError` rather than
 /// `Error` to avoid shadowing `dart:core`'s `Error`.
@@ -1028,7 +1029,15 @@ class WebOsClient {
   /// Passes every getForegroundAppInfo answer to [listener], null when the TV
   /// rejects the call or the session ends. Returns a stop function that
   /// unsubscribes.
-  void Function() watchForegroundMedia(void Function(Map<String, dynamic>?) listener) {
+  void Function() watchForegroundMedia(void Function(Map<String, dynamic>?) listener) =>
+      _watchReport(_foregroundMediaUri, listener);
+
+  /// As [watchForegroundMedia], for which app is in front whether or not it
+  /// plays anything.
+  void Function() watchForegroundApp(void Function(Map<String, dynamic>?) listener) =>
+      _watchReport(_foregroundAppUri, listener);
+
+  void Function() _watchReport(String uri, void Function(Map<String, dynamic>?) listener) {
     var stopped = false;
     Timer? retry;
     void Function()? unsubscribe;
@@ -1037,7 +1046,7 @@ class WebOsClient {
       // Rides the power watcher's session, so this never connects on its own
       final session = _sharedCommandSession;
       final id = session != null && session.state == CmdState.ready && session.ip == tvIp
-          ? session.subscribe(_foregroundMediaUri, listener)
+          ? session.subscribe(uri, listener)
           : null;
       if (session == null || id == null) {
         // Short: a press right after opening the app should already have the state

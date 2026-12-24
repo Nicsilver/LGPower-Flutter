@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 
 import '../../core/haptics.dart';
+import '../../core/now_playing.dart';
 import '../../core/play_toggle.dart';
 import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
@@ -72,6 +73,18 @@ class RemoteController extends ChangeNotifier {
   String? _playToggleIp;
   void Function()? _stopMediaWatch;
   int _mediaWatchGen = 0;
+
+  // Only a layout that names the app in front asks the TV which it is
+  int _nowPlayingUsers = 0;
+  void Function()? _stopAppWatch;
+  int _appWatchGen = 0;
+  Map<String, dynamic>? _appReport;
+  Map<String, dynamic>? _mediaReport;
+  final _appTitles = <String, String>{};
+  final _appTitlesAsked = <String>{};
+
+  /// Set for a picture of a layout, which has no TV to ask.
+  NowLine? pictureNow;
 
   bool _levelsPollActive = false;
   Timer? _levelsPollTimer;
@@ -246,12 +259,18 @@ class RemoteController extends ChangeNotifier {
     if (_playToggleIp != client.tvIp) {
       _playToggle = PlayToggle();
       _playToggleIp = client.tvIp;
+      _appTitles.clear();
+      _appTitlesAsked.clear();
     }
     final watch = ++_mediaWatchGen;
     _stopMediaWatch = client.watchForegroundMedia((payload) {
       // An answer that outlives its watch may be another TV's
-      if (watch == _mediaWatchGen) _playToggle.report(payload);
+      if (watch != _mediaWatchGen) return;
+      _playToggle.report(payload);
+      _mediaReport = payload;
+      _nowPlayingChanged();
     });
+    if (_nowPlayingUsers > 0) _startAppWatch();
   }
 
   void _stopPlayStateWatch() {
@@ -260,6 +279,82 @@ class RemoteController extends ChangeNotifier {
     _mediaWatchGen++;
     // Whatever it last said can be out of date by the time the screen is back
     _playToggle.report(null);
+    _mediaReport = null;
+    _stopForegroundAppWatch();
+  }
+
+  // ---------------------------------------------------------------------
+  // What is on (One hand's top line)
+  // ---------------------------------------------------------------------
+
+  /// Asks the TV for the app in front until [releaseNowPlaying], while the
+  /// remote is resumed.
+  void retainNowPlaying() {
+    if (++_nowPlayingUsers == 1 && _stopMediaWatch != null) _startAppWatch();
+  }
+
+  void releaseNowPlaying() {
+    if (--_nowPlayingUsers == 0) _stopForegroundAppWatch();
+  }
+
+  void _startAppWatch() {
+    _stopForegroundAppWatch();
+    final watch = _appWatchGen;
+    _stopAppWatch = client.watchForegroundApp((payload) {
+      if (watch != _appWatchGen) return;
+      _appReport = payload;
+      _nowPlayingChanged();
+    });
+  }
+
+  void _stopForegroundAppWatch() {
+    _stopAppWatch?.call();
+    _stopAppWatch = null;
+    _appWatchGen++;
+    _appReport = null;
+  }
+
+  Map<String, String> get _knownApps => {
+    for (final app in shortcuts) app.id: app.title,
+    ..._appTitles,
+  };
+
+  void _nowPlayingChanged() {
+    if (_nowPlayingUsers == 0) return;
+    final app = frontApp(_appReport, _mediaReport);
+    if (app != null && tvConnected && appName(app, _knownApps, client.cachedInputs()) == null) {
+      unawaited(_fetchAppTitles(app));
+    }
+    _notify();
+  }
+
+  // The TV's own app list, asked for once per app that nothing else can name
+  Future<void> _fetchAppTitles(String missing) async {
+    if (!_appTitlesAsked.add(missing)) return;
+    final ip = client.tvIp;
+    final (apps, error) = await client.listApps();
+    if (ip != client.tvIp) return;
+    if (error != null) {
+      _appTitlesAsked.remove(missing);
+      return;
+    }
+    for (final app in apps) {
+      _appTitles[app.id] = app.title;
+    }
+    _notify();
+  }
+
+  NowLine get nowPlaying {
+    final picture = pictureNow;
+    if (picture != null) return picture;
+    final on = switch (status) {
+      TvStatus.connected => true,
+      TvStatus.disconnected || TvStatus.searching => false,
+      TvStatus.checking || TvStatus.pairing => null,
+    };
+    final app = frontApp(_appReport, _mediaReport);
+    final name = app == null ? null : appName(app, _knownApps, client.cachedInputs());
+    return nowLine(on, app, name, _mediaReport);
   }
 
   Future<void> _autoDiscover() async {
@@ -310,6 +405,9 @@ class RemoteController extends ChangeNotifier {
     }
     if (!nowConnected && wasConnected) _stopLevelsPoll();
     _notify();
+    // A report can beat the power state, and an unnamed app is only looked up
+    // on a TV that is on
+    if (nowConnected && !wasConnected) _nowPlayingChanged();
   }
 
   void _startLevelsPoll() {
