@@ -12,6 +12,7 @@ import 'package:lgpower/ui/layouts/channel_rocker.dart';
 import 'package:lgpower/ui/layouts/layout_dial.dart';
 import 'package:lgpower/ui/layouts/layout_host.dart';
 import 'package:lgpower/ui/layouts/layout_math.dart';
+import 'package:lgpower/ui/layouts/layout_parts.dart';
 import 'package:lgpower/ui/layouts/layout_picture.dart';
 import 'package:lgpower/ui/layouts/layout_slider.dart';
 import 'package:lgpower/ui/layouts/remote_layout_view.dart';
@@ -287,14 +288,15 @@ void main() {
       }
     }
 
-    testWidgets('the pad runs edge to edge, the volume lies under it, then the keys', (tester) async {
+    testWidgets('the pad is a tile in line with the slider and the keys under it', (tester) async {
       await _pump(tester, RemoteLayout.touch);
       final surface = tester.getRect(pad);
       final volume = tester.getRect(find.byType(LayoutSlider));
-      expect((surface.left, surface.right), (0, 412));
+      expect((surface.left, surface.right), (16, 396));
+      expect(tester.widget<TouchpadPad>(pad).radius, tileRadius);
       expect(tester.widget<LayoutSlider>(find.byType(LayoutSlider)).vertical, isFalse);
       expect((volume.left, volume.right), (16, 396));
-      final sizes = touchSizes(412, (tester.getRect(_key('Home')).bottom - surface.top).round());
+      final sizes = touchSizes((tester.getRect(_key('Home')).bottom - surface.top).round());
       expect(volume.height, sizes.slider);
       expect(volume.top, surface.bottom + 14);
       expect(tester.getRect(_key('Home')).top, volume.bottom + 14);
@@ -304,7 +306,7 @@ void main() {
 
     testWidgets('a tablet keeps the pad in the column', (tester) async {
       await _pump(tester, RemoteLayout.touch, size: const Size(820, 1180));
-      expect((tester.getRect(pad).left, tester.getRect(pad).right), (170, 650));
+      expect((tester.getRect(pad).left, tester.getRect(pad).right), (186, 634));
     });
 
     testWidgets('the finger moves the cursor every way without lifting, and presses no key', (tester) async {
@@ -390,7 +392,7 @@ void main() {
       await _pump(tester, RemoteLayout.touch);
       final surface = tester.getRect(pad);
       final [left as int, top as int, right as int, bottom as int] = sent.last;
-      expect((left, right, bottom - top), (0, 412, 200));
+      expect((left, right, bottom - top), (16, 396, 200));
       expect(top, greaterThanOrEqualTo(surface.center.dy.floor()));
       expect(bottom, lessThanOrEqualTo(surface.bottom.ceil()));
       Navigator.of(tester.element(pad)).push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));

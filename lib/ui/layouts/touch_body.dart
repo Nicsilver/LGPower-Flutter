@@ -9,8 +9,8 @@ import 'layout_math.dart';
 import 'layout_parts.dart';
 import 'layout_slider.dart';
 
-/// A touchpad from edge to edge, the volume lying under it, then Back,
-/// Play/Pause and Home.
+/// A touchpad tile, a slim volume slider lying under it, then Back, Play/Pause
+/// and Home.
 class TouchBody extends StatelessWidget {
   const TouchBody({super.key, required this.host, required this.size});
 
@@ -19,28 +19,27 @@ class TouchBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = touchSizes(size.width.floor(), size.height.floor());
-    const around = EdgeInsets.fromLTRB(16, 14, 16, 0);
+    final s = touchSizes(size.height.floor());
+    const above = SizedBox(height: 14);
     const space = SizedBox(width: 14);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Expanded(
-          child: BackGestureExclusion(
-            enabled: host.touchpad != null,
-            child: TouchpadPad(controller: host.touchpad, radius: 0, clickOnCancel: false),
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: BackGestureExclusion(
+              enabled: host.touchpad != null,
+              child: TouchpadPad(controller: host.touchpad, radius: tileRadius, clickOnCancel: false),
+            ),
           ),
-        ),
-        Padding(
-          padding: around,
-          child: SizedBox(
+          above,
+          SizedBox(
             height: s.slider.toDouble(),
-            child: LayoutSlider(host: host, vertical: false, radius: 999, iconSize: 32),
+            child: LayoutSlider(host: host, vertical: false, radius: tileRadius, iconSize: 32),
           ),
-        ),
-        Padding(
-          padding: around,
-          child: SizedBox(
+          above,
+          SizedBox(
             height: s.keys.toDouble(),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -61,8 +60,8 @@ class TouchBody extends StatelessWidget {
               ],
             ),
           ),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }

@@ -196,16 +196,19 @@ double fittedPicture(
 }) => math.max(least, math.min(most, (room - (content - rows * now)) / rows));
 
 const _touchPadMin = 220;
-const _touchKeysMin = 80;
-const _touchKeysMax = 112;
+const _touchSlider = 64;
+const _touchSliderMax = 72;
+const _touchKeysMin = 88;
+const _touchKeysMax = 96;
 const touchMinHeight = _touchPadMin + _gap + _sliderMin + _gap + _touchKeysMin;
 
 typedef TouchSizes = ({int slider, int keys});
 
-/// The slider is as tall as Big dial's on the same screen; the pad takes all the
-/// keys leave.
-TouchSizes touchSizes(int width, int height) {
-  final slider = bigDialSizes(width, height).slider;
-  final keys = (height - 2 * _gap - slider - _touchPadMin).clamp(_touchKeysMin, _touchKeysMax);
-  return (slider: slider, keys: keys);
+/// The slider stays slim and the keys stop growing early, so spare height goes
+/// to the pad.
+TouchSizes touchSizes(int height) {
+  final keys = _along(height, _touchKeysMin, _touchKeysMax, _touchKeysMax);
+  final slider = (_touchSlider + (height - 842) ~/ 8).clamp(_touchSlider, _touchSliderMax);
+  final spare = height - 2 * _gap - keys - _touchPadMin;
+  return (slider: math.max(_sliderMin, math.min(slider, spare)), keys: keys);
 }

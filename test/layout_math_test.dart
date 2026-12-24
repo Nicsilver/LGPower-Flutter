@@ -147,14 +147,16 @@ void main() {
     expect(fit(600), 150);
   });
 
-  test('Touch slides the volume under the pad at Big dial\'s height', () {
-    expect(touchSizes(412, 842), (slider: 163, keys: 112));
-    expect(touchSizes(390, 709).slider, bigDialSizes(390, 709).slider);
+  test('Touch keeps its slider slim and its keys from growing', () {
+    expect(touchSizes(709), (slider: 64, keys: 88));
+    expect(touchSizes(757), (slider: 64, keys: 96));
+    expect(touchSizes(842), (slider: 64, keys: 96));
+    expect(touchSizes(1000), (slider: 72, keys: 96));
   });
 
   test('Touch fits in its own minimum height', () {
-    final s = touchSizes(412, touchMinHeight);
-    expect(s, (slider: 56, keys: 80));
+    final s = touchSizes(touchMinHeight);
+    expect(s, (slider: 56, keys: 88));
     expect(touchMinHeight - 2 * 14 - s.slider - s.keys, greaterThanOrEqualTo(220));
   });
 }

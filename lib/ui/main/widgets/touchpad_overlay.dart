@@ -398,8 +398,8 @@ class TouchpadPad extends StatelessWidget {
   final double? size;
   final double radius;
 
-  /// False where the pad reaches a screen edge: Android cancels the touch it
-  /// takes as Back, and that must not click the TV.
+  /// False where the pad comes within the Back gesture's reach of a screen edge:
+  /// Android cancels the touch it takes as Back, and that must not click the TV.
   final bool clickOnCancel;
 
   @override
