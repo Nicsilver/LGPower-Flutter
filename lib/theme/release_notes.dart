@@ -36,6 +36,11 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(61, '1.44.0', '2026-12-24', [
+      'New: remote layouts. Six other remotes, like Big dial, Slabs and Touch, and each TV can have its own. Turn it on under Settings > Advanced > Experimental features',
+      'New Play/Pause button in the row with Power. Media now has a film strip icon and still opens rewind and forward',
+      "The Picture list now matches your TV's model year",
+    ]),
     Release(59, '1.43.1', '2026-12-23', [
       'Choosing Standard under Picture now switches the TV to Standard. Before, nothing happened',
     ]),
