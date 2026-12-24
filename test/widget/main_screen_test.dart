@@ -792,6 +792,42 @@ void main() {
     });
   });
 
+  testWidgets('a held d-pad arrow repeats until it is let go', (tester) async {
+    final prefs = await _freshPrefs();
+    final client = FakeWebOsClient(prefs);
+    await _pumpMainScreen(tester, prefs: prefs, client: client);
+
+    final finger = await tester.startGesture(tester.getCenter(find.bySemanticsLabel('Up')));
+    await tester.pump(const Duration(milliseconds: 390));
+    expect(client.pressedKeys, ['UP']);
+    await tester.pump(const Duration(milliseconds: 260));
+    expect(client.pressedKeys, ['UP', 'UP', 'UP']);
+    await finger.up();
+    await tester.pump(const Duration(seconds: 1));
+    expect(client.pressedKeys, hasLength(3));
+  });
+
+  testWidgets('a second press before the first ripple is gone leaves none behind', (tester) async {
+    final prefs = await _freshPrefs();
+    final client = FakeWebOsClient(prefs);
+    await _pumpMainScreen(tester, prefs: prefs, client: client);
+
+    final home = tester.getCenter(find.bySemanticsLabel('Home').first);
+    await tester.tapAt(home);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final finger = await tester.startGesture(home);
+    // Frame by frame, so the first ripple is removed while this finger is down
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await finger.up();
+    await tester.pumpAndSettle();
+
+    final ink = find.descendant(of: find.bySemanticsLabel('Home').first, matching: find.byType(Material));
+    expect(ink, paintsExactlyCountTimes(#drawCircle, 0));
+  });
+
   testWidgets('status dot colour follows Presence', (tester) async {
     final prefs = await _freshPrefs();
     final client = FakeWebOsClient(prefs);

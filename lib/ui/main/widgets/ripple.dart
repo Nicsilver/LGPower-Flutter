@@ -27,6 +27,8 @@ class _PointerRippleState extends State<PointerRipple> {
   // A context below the Material: Material.of looks above the context it is given.
   BuildContext? _layer;
   InteractiveInkFeature? _splash;
+  // A cancelled ripple is still fading when the next one starts
+  final _live = <InteractiveInkFeature>{};
 
   void _down(PointerDownEvent event) {
     if (!widget.enabled) return;
@@ -34,7 +36,8 @@ class _PointerRippleState extends State<PointerRipple> {
     final box = layer?.findRenderObject();
     if (layer == null || !layer.mounted || box is! RenderBox || !box.hasSize) return;
     _splash?.cancel();
-    _splash = InkRipple.splashFactory.create(
+    late final InteractiveInkFeature splash;
+    splash = InkRipple.splashFactory.create(
       controller: Material.of(layer),
       referenceBox: box,
       position: box.globalToLocal(event.position),
@@ -42,8 +45,13 @@ class _PointerRippleState extends State<PointerRipple> {
       containedInkWell: true,
       customBorder: widget.shape,
       textDirection: Directionality.of(context),
-      onRemoved: () => _splash = null,
+      onRemoved: () {
+        _live.remove(splash);
+        if (identical(_splash, splash)) _splash = null;
+      },
     );
+    _splash = splash;
+    _live.add(splash);
   }
 
   void _up(PointerUpEvent event) => _splash?.confirm();
@@ -53,7 +61,10 @@ class _PointerRippleState extends State<PointerRipple> {
   // Before the Material below is torn down: its ripple tickers must be gone by then.
   @override
   void deactivate() {
-    _splash?.dispose();
+    for (final splash in _live.toList()) {
+      splash.dispose();
+    }
+    _live.clear();
     _splash = null;
     super.deactivate();
   }
