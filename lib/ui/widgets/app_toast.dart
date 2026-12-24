@@ -9,7 +9,9 @@ void showToast(BuildContext context, String text, {bool long = false}) {
   final entry = OverlayEntry(builder: (_) => _ToastPill(text: text));
   overlay.insert(entry);
   Future.delayed(Duration(milliseconds: long ? 3500 : 2000), () {
-    if (entry.mounted) entry.remove();
+    // Also when the overlay is already gone: dispose asserts on an entry that
+    // was never removed
+    entry.remove();
     entry.dispose();
   });
 }
