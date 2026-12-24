@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/haptics.dart';
+import '../../core/layout_store.dart';
 import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
 import '../../core/tv_store.dart';
@@ -16,6 +17,8 @@ import '../../net/tv_ip_heal.dart';
 import '../../net/webos_client.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
+import '../layouts/layout_host.dart';
+import '../layouts/remote_layout_view.dart';
 import '../settings/settings_screen.dart';
 import '../setup/setup_screen.dart';
 import '../widgets/app_icon.dart';
@@ -31,7 +34,7 @@ import 'widgets/fill_viewport_page.dart';
 import 'widgets/keyboard_sheet.dart';
 import 'widgets/level_pill.dart';
 import 'widgets/numpad_page.dart';
-import 'widgets/ripple.dart';
+import 'widgets/remote_corner.dart';
 import 'widgets/shortcuts_row.dart';
 import 'widgets/touchpad_overlay.dart';
 import 'whats_new.dart';
@@ -52,8 +55,16 @@ enum _SlideRow { none, colors, media }
 /// loading them the same way `main()` does before the first frame that needs
 /// them.
 class MainScreen extends StatefulWidget {
-  const MainScreen({super.key, this.client, this.prefs, this.heal});
+  const MainScreen({super.key, this.client, this.prefs, this.heal}) : pictureOf = null;
 
+  /// The full remote as [tvId] has it, for a picture: it talks to no TV and
+  /// hooks nothing.
+  const MainScreen.picture({super.key, required WebOsClient this.client, required String tvId})
+    : pictureOf = tvId,
+      prefs = null,
+      heal = null;
+
+  final String? pictureOf;
   final WebOsClient? client;
   final Prefs? prefs;
   final TvIpHeal? heal;
@@ -99,15 +110,37 @@ class _MainScreenState extends State<MainScreen>
   bool _wasPaused = false;
   bool _returnPending = false;
   bool _tourRunning = false;
+  // The tour points at the full remote's controls, so it gets that one whatever
+  // the TV uses, until it and the Settings leg after it are done
+  bool _tourHoldsFull = false;
   // Resolved once at bootstrap; without a blaster nothing in the UI mentions IR
   bool _hasIrEmitter = false;
 
   @override
   void initState() {
     super.initState();
+    if (widget.pictureOf != null) {
+      _setUpPicture(widget.pictureOf!);
+      return;
+    }
     WidgetsBinding.instance.addObserver(this);
     WifiRadio.holdLowLatency();
     unawaited(_bootstrap());
+  }
+
+  void _setUpPicture(String tvId) {
+    final client = widget.client!;
+    final prefs = client.prefs;
+    final tv = TvStore.list(prefs).where((t) => t.id == tvId).firstOrNull;
+    _controllerOrNull = RemoteController(client: client, prefs: prefs)
+      ..status = TvStatus.connected
+      ..tvName = tv?.name ?? ''
+      ..shortcuts = client.loadShortcuts(tvId)
+      ..rightPill = RightPill.get(prefs)
+      ..padInsteadOfDpad = prefs.padInsteadOfDpad
+      ..currentVolume = 18
+      ..currentBrightness = 70;
+    _touchpadOrNull = TouchpadController(client: client, vsync: this, rootKey: _rootKey);
   }
 
   Future<void> _bootstrap() async {
@@ -139,6 +172,7 @@ class _MainScreenState extends State<MainScreen>
       }
     });
     setState(() {
+      _tourHoldsFull = prefs.tourPending;
       _controllerOrNull = controller;
       _hasIrEmitter = hasIrEmitter;
       _touchpadOrNull = touchpad;
@@ -210,6 +244,13 @@ class _MainScreenState extends State<MainScreen>
 
   @override
   void dispose() {
+    // A picture took no holds; giving them back would take the remote's away
+    if (widget.pictureOf != null) {
+      _controllerOrNull?.dispose();
+      _touchpadOrNull?.dispose();
+      super.dispose();
+      return;
+    }
     WidgetsBinding.instance.removeObserver(this);
     WifiRadio.releaseLowLatency();
     if (_hardwareKeysHooked) VolumeButtons.stop();
@@ -293,6 +334,7 @@ class _MainScreenState extends State<MainScreen>
   Future<void> _maybeStartTour() async {
     if (!_ready || _tourRunning || !_controller.prefs.tourPending) return;
     _tourRunning = true;
+    setState(() => _tourHoldsFull = true);
     await _controller.prefs.setTourPending(false);
     // Let the enter transition settle so the highlight lands on laid-out
     // widgets
@@ -313,20 +355,25 @@ class _MainScreenState extends State<MainScreen>
       lastLabel: 'Open Settings',
     );
     _tourRunning = false;
-    if (!mounted || !completed) return;
-    await _controller.prefs.setTourSettingsPending(true);
-    await _openSettings();
+    if (!mounted) return;
+    if (completed) {
+      await _controller.prefs.setTourSettingsPending(true);
+      // Settings covers this screen, so the layout comes back behind it
+      await _openSettings();
+    }
+    // "Show the tour" may have started another one from that visit
+    if (mounted && !_tourRunning) setState(() => _tourHoldsFull = false);
   }
 
   // ---------------------------------------------------------------------
   // Settings / slide rows / pickers
   // ---------------------------------------------------------------------
 
-  Future<void> _openSettings() async {
+  Future<void> _openSettings({bool showShortcuts = false}) async {
     _controller.suspendHeal();
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => SettingsScreen(client: _controller.client),
+        builder: (_) => SettingsScreen(client: _controller.client, showShortcuts: showShortcuts),
       ),
     );
     await _afterReturn();
@@ -344,6 +391,7 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     _controller.releaseHeal();
+    if (_controller.prefs.tourPending) setState(() => _tourHoldsFull = true);
     if (_controller.client.tvIp.isEmpty) {
       Navigator.of(context).pushReplacement(
         MaterialPageRoute<void>(
@@ -354,6 +402,15 @@ class _MainScreenState extends State<MainScreen>
     }
     await _controller.onResume();
     if (!mounted) return;
+    // Numpad, colour and media rows and the swapped pad all belong to the full
+    // remote, and must not be there when it comes back
+    if (_layout != RemoteLayout.full) {
+      setState(() {
+        _numpadOpen = false;
+        _dpadSwapped = false;
+        _slideRow = _SlideRow.none;
+      });
+    }
     // Settings is one tap away, and the swap only exists while the touchpad
     // replaces the d-pad
     if (_dpadSwapped && !_controller.padInsteadOfDpad) setState(() => _dpadSwapped = false);
@@ -397,6 +454,27 @@ class _MainScreenState extends State<MainScreen>
         _slideRowJustDismissed = true;
       });
     }
+  }
+
+  // ---------------------------------------------------------------------
+  // Layouts
+  // ---------------------------------------------------------------------
+
+  RemoteLayout get _layout =>
+      _tourHoldsFull || widget.pictureOf != null ? RemoteLayout.full : LayoutStore.shown(_controller.prefs);
+
+  LayoutHost _layoutHost() => LayoutHost(
+    controller: _controller,
+    openInputs: () => unawaited(_openInputPicker()),
+    openKeyboard: _openKeyboard,
+    openShortcutSettings: () => unawaited(_openSettings(showShortcuts: true)),
+    onPowerIr: _hasIrEmitter ? _onPowerLongPress : null,
+    leftHanded: LayoutStore.leftHanded(_controller.prefs, TvStore.activeId(_controller.prefs)),
+  );
+
+  void _openKeyboard() {
+    Haptics.light();
+    unawaited(showKeyboardSheet(context, _controller));
   }
 
   Future<void> _openInputPicker() async {
@@ -466,15 +544,20 @@ class _MainScreenState extends State<MainScreen>
   // ---------------------------------------------------------------------
 
   static const _addTvId = '__add';
+  static const _viewId = '__view';
 
   Future<void> _openTvPicker() async {
     Haptics.light();
     final prefs = _controller.prefs;
     final tvs = TvStore.list(prefs);
     final activeId = TvStore.activeId(prefs);
+    final layout = LayoutStore.active(prefs);
     await showPickerSheet(
       context,
       title: 'TVs',
+      footer: layout == RemoteLayout.full
+          ? null
+          : (_viewId, LayoutStore.fullForNow == activeId ? 'Back to ${layout.label}' : 'Show full remote'),
       rows: [
         for (final tv in tvs) (tv.id, tv.name, tv.id == activeId),
         (_addTvId, 'Add another TV…', false),
@@ -485,6 +568,9 @@ class _MainScreenState extends State<MainScreen>
       onSelect: (id) {
         if (id == _addTvId) {
           unawaited(_addTv());
+        } else if (id == _viewId) {
+          if (!mounted) return;
+          setState(() => LayoutStore.fullForNow = LayoutStore.fullForNow == activeId ? null : activeId);
         } else if (id != activeId) {
           unawaited(_controller.switchTv(id));
         }
@@ -549,14 +635,6 @@ class _MainScreenState extends State<MainScreen>
   // Build
   // ---------------------------------------------------------------------
 
-  Color _statusColor(TvStatus status) => switch (status) {
-    TvStatus.checking => const Color(0xFF888888),
-    TvStatus.connected => const Color(0xFF4CAF50),
-    TvStatus.searching => const Color(0xFFFF9800),
-    TvStatus.pairing => const Color(0xFFFF9800),
-    TvStatus.disconnected => const Color(0xFFF44336),
-  };
-
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
@@ -600,10 +678,17 @@ class _MainScreenState extends State<MainScreen>
                       listenable: _controller,
                       builder: (context, _) {
                         final dims = MainDims.of(context);
+                        final layout = _layout;
                         return Stack(
                           children: [
                             Positioned.fill(
-                              child: _numpadOpen
+                              child: layout != RemoteLayout.full
+                                  ? RemoteLayoutView(
+                                      layout: layout,
+                                      host: _layoutHost(),
+                                      title: _title(theme),
+                                    )
+                                  : _numpadOpen
                                   ? NumpadPage(
                                       controller: _controller,
                                       onClose: () =>
@@ -631,45 +716,11 @@ class _MainScreenState extends State<MainScreen>
     return Positioned(
       top: 12,
       right: 8,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.center,
-        children: [
-          Container(
-            key: _statusDotKey,
-            width: 6,
-            height: 6,
-            margin: const EdgeInsets.only(right: 4),
-            decoration: BoxDecoration(
-              color: _statusColor(_controller.status),
-              shape: BoxShape.circle,
-            ),
-          ),
-          GestureDetector(
-            key: _gearKey,
-            onTap: () => unawaited(_openSettings()),
-            child: PointerRipple(
-              child: Semantics(
-                button: true,
-                label: 'App Settings',
-                child: Opacity(
-                  opacity: 0.35,
-                  child: SizedBox(
-                    width: 44,
-                    height: 44,
-                    child: Center(
-                      child: AppIcon(
-                        'ic_settings',
-                        size: 24,
-                        color: theme.primaryText,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ],
+      child: RemoteCorner(
+        status: _controller.status,
+        onSettings: () => unawaited(_openSettings()),
+        dotKey: _statusDotKey,
+        gearKey: _gearKey,
       ),
     );
   }
@@ -724,16 +775,18 @@ class _MainScreenState extends State<MainScreen>
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 240),
-                    child: Text(
-                      _controller.tvName,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.bold,
-                        color: theme.primaryText,
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 240),
+                      child: Text(
+                        _controller.tvName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                          color: theme.primaryText,
+                        ),
                       ),
                     ),
                   ),
@@ -814,10 +867,7 @@ class _MainScreenState extends State<MainScreen>
             labelColor: theme.secondaryText,
             labelTopMargin: 5,
             semanticLabel: 'Keyboard',
-            onTap: () {
-              Haptics.light();
-              unawaited(showKeyboardSheet(context, _controller));
-            },
+            onTap: _openKeyboard,
             child: AppIcon(
               'ic_keyboard',
               size: 28,

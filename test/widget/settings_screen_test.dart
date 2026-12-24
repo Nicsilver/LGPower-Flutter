@@ -172,6 +172,21 @@ void main() {
     });
   });
 
+  testWidgets('Advanced leads to Experimental features, with the switch off', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final (prefs, client, controller) = await _harness();
+    await tester.pumpWidget(_app(client, controller));
+    await tester.pump();
+
+    await tester.ensureVisible(find.text('Experimental features'));
+    await tester.pump();
+    await tester.tap(find.text('Experimental features'));
+    await tester.pumpAndSettle();
+    expect(find.text('Remote layouts'), findsOneWidget);
+    expect(tester.widget<AppSwitch>(find.byType(AppSwitch).last).value, isFalse);
+    expect(prefs.getBool('remote_layouts'), isNull);
+  });
+
   group('Keep screen on', () {
     testWidgets('cancelling the warning sheet flips the switch back off', (
       tester,

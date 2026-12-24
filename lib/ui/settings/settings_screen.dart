@@ -5,6 +5,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/contact_mail.dart';
 import '../../core/haptics.dart';
+import '../../core/layout_store.dart';
 import '../../core/right_pill.dart';
 import '../../core/tip_service.dart';
 import '../../core/tv_store.dart';
@@ -26,11 +27,14 @@ import '../widgets/release_notes_dialog.dart';
 import '../widgets/section.dart';
 import '../widgets/spotlight_tour.dart';
 import '../widgets/warning_sheet.dart';
+import 'experimental_screen.dart';
 import 'keyboard_test_screen.dart';
 import 'service_menu_wifi_screen.dart';
 import 'service_remote_screen.dart';
+import 'settings_rows.dart';
 import 'theme_editor_screen.dart';
 import 'tv_detail_screen.dart';
+import 'tv_layout_screen.dart';
 
 /// Spec §2: six sections, TVS -> CONTROLS -> APP SHORTCUTS -> APPEARANCE ->
 /// ADVANCED -> ABOUT. Every colour comes from `AppTheme.of`, which rebuilds
@@ -44,7 +48,11 @@ class SettingsScreen extends StatefulWidget {
     this.limited = false,
     this.backLabel = 'Remote',
     this.hasIrEmitter = Ir.hasEmitter,
+    this.showShortcuts = false,
   });
+
+  /// Opens scrolled to App Shortcuts, for a layout with none picked yet.
+  final bool showShortcuts;
 
   final WebOsClient client;
 
@@ -70,6 +78,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   final GlobalKey _tvsGroupKey = GlobalKey();
   final GlobalKey _shortcutsGroupKey = GlobalKey();
   final GlobalKey _appearanceGroupKey = GlobalKey();
+  final GlobalKey _shortcutsSectionKey = GlobalKey();
 
   bool _channelPill = false;
   bool _keepScreenOn = false;
@@ -101,6 +110,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     final tips = TipScope.read(context);
     if (tips != null) unawaited(tips.refresh());
     _loadIrEmitter();
+    if (widget.showShortcuts) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final section = _shortcutsSectionKey.currentContext;
+        if (section != null) unawaited(Scrollable.ensureVisible(section));
+      });
+    }
     // The tour points at the TV-bound sections, which limited mode leaves out
     if (prefs.tourSettingsPending && !widget.limited) {
       prefs.setTourSettingsPending(false);
@@ -166,6 +181,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
     if (mounted) _reloadForActiveTv();
+  }
+
+  Future<void> _openLayouts(String tvId) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TvLayoutScreen(client: widget.client, tvId: tvId),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _openExperimental() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => ExperimentalScreen(client: widget.client)),
+    );
+    if (mounted) setState(() {});
   }
 
   // Switching or removing a TV changes whose shortcuts and wake action the
@@ -485,10 +516,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   child: _tvsGroup(theme),
                 ),
                 _section('Controls', child: _controlsGroup(theme)),
-                _section(
-                  'App Shortcuts',
-                  cardKey: _shortcutsGroupKey,
-                  child: _shortcutsGroup(theme),
+                KeyedSubtree(
+                  key: _shortcutsSectionKey,
+                  child: _section(
+                    'App Shortcuts',
+                    cardKey: _shortcutsGroupKey,
+                    child: _shortcutsGroup(theme),
+                  ),
                 ),
               ],
               _section(
@@ -583,6 +617,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          if (LayoutStore.featureOn(prefs)) ...[
+            Padding(
+              padding: const EdgeInsets.only(left: 32),
+              child: Container(height: 1, color: theme.divider),
+            ),
+            SubRow(
+              label: 'Layout',
+              value: LayoutStore.chosen(prefs, tv.id).label,
+              semanticLabel: 'Layout for ${tv.name}, ${LayoutStore.chosen(prefs, tv.id).label}',
+              fontSize: 15,
+              height: 52,
+              onTap: () => unawaited(_openLayouts(tv.id)),
+            ),
+          ],
           const RowDivider(),
         ],
         _navRow(
@@ -608,6 +656,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Widget _controlsGroup(ThemeConfig theme) {
+    // Layouts bring their own arrows and have no brightness, so these settings
+    // say where they apply
+    final layouts = LayoutStore.featureOn(widget.client.prefs);
+    String note(String text) => layouts ? 'Full remote only. $text' : text;
     return Column(
       children: [
         _switchRow(
@@ -621,6 +673,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               v ? RightPill.channel : RightPill.brightness,
             );
           },
+          subtitle: layouts ? 'Full remote only' : null,
         ),
         const RowDivider(),
         _switchRow(
@@ -631,7 +684,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             setState(() => _padInsteadOfDpad = v);
             unawaited(widget.client.prefs.setPadInsteadOfDpad(v));
           },
-          subtitle: 'Replaces the arrows with a pointer pad',
+          subtitle: note('Replaces the arrows with a pointer pad'),
         ),
         const RowDivider(),
         _switchRow(
@@ -655,7 +708,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               setState(() => _brightnessSwipe = v);
               unawaited(widget.client.prefs.setBrightnessSwipe(v));
             },
-            subtitle: 'Turn off to stop accidental brightness jumps',
+            subtitle: note('Turn off to stop accidental brightness jumps'),
           ),
           const RowDivider(),
         ],
@@ -834,6 +887,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
             correctedChevron: false,
           ),
         ],
+        const RowDivider(),
+        _navRow(
+          theme,
+          label: 'Experimental features',
+          subtitle: 'Try big or unusual changes early',
+          onTap: () => unawaited(_openExperimental()),
+          correctedChevron: false,
+        ),
       ],
     );
   }
