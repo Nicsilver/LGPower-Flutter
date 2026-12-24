@@ -566,10 +566,16 @@ void main() {
     // The test font is far wider and taller than a phone's, and this is about
     // what fits
     setUpAll(() async {
-      final fonts = '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts';
+      // Flutter unpacks these in lower case on some systems and as Roboto-Regular.ttf on others.
+      final fonts = {
+        for (final f in Directory(
+          '${Platform.environment['FLUTTER_ROOT']}/bin/cache/artifacts/material_fonts',
+        ).listSync().whereType<File>())
+          f.uri.pathSegments.last.toLowerCase(): f,
+      };
       final loader = FontLoader('Roboto');
       for (final weight in ['regular', 'medium', 'bold']) {
-        final bytes = File('$fonts/roboto-$weight.ttf').readAsBytesSync();
+        final bytes = fonts['roboto-$weight.ttf']!.readAsBytesSync();
         loader.addFont(Future.value(ByteData.sublistView(bytes)));
       }
       await loader.load();
