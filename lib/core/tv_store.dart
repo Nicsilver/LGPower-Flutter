@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../net/picture_modes.dart';
+import 'layout_store.dart';
 import 'prefs.dart';
 
 class Tv {
@@ -64,8 +65,8 @@ class TvStore {
 
   /// Shortcuts are saved per TV; the pre-1.35 single list belongs to whichever
   /// TV was migrated.
-  static String shortcutsKey(Prefs prefs) {
-    final id = prefs.getString(_active);
+  static String shortcutsKey(Prefs prefs, [String? tvId]) {
+    final id = tvId ?? prefs.getString(_active);
     return id == null ? _shortcuts : '${_shortcuts}_$id';
   }
 
@@ -284,7 +285,7 @@ class TvStore {
     final rest = _read(prefs).where((tv) => tv.id != id).toList();
     _write(prefs, rest);
     prefs.remove('${_shortcuts}_$id');
-    for (final key in perTvPictureKeys) {
+    for (final key in [...perTvPictureKeys, ...LayoutStore.perTvKeys]) {
       prefs.remove('${key}_$id');
     }
     if (prefs.getString(_active) == id) {

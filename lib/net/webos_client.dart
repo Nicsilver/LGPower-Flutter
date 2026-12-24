@@ -1463,8 +1463,8 @@ class WebOsClient {
   int? loadCachedColor(String appId) =>
       brandColors[appId] ?? prefs.colorFor(appId);
 
-  List<TvApp> loadShortcuts() {
-    final raw = prefs.getString(TvStore.shortcutsKey(prefs));
+  List<TvApp> loadShortcuts([String? tvId]) {
+    final raw = prefs.getString(TvStore.shortcutsKey(prefs, tvId));
     if (raw == null) return _defaultShortcuts();
     try {
       final arr = jsonDecode(raw) as List<dynamic>;
