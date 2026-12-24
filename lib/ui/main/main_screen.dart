@@ -664,9 +664,16 @@ class _MainScreenState extends State<MainScreen>
               setState(() => _numpadOpen = false);
             }
           },
-          child: Scaffold(
-            backgroundColor: theme.windowBg,
-            body: SafeArea(
+          child: ListenableBuilder(
+            listenable: _controller,
+            builder: (context, body) => Scaffold(
+              backgroundColor: theme.windowBg,
+              // A layout fills the height it gets, so the phone's keyboard would
+              // rearrange it behind the sheet that is being typed in
+              resizeToAvoidBottomInset: _layout == RemoteLayout.full,
+              body: body,
+            ),
+            child: SafeArea(
               bottom: false,
               child: Listener(
                 onPointerDown: _onRootPointerDown,

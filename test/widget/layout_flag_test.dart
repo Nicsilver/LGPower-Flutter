@@ -8,6 +8,7 @@ import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tv_store.dart';
 import 'package:lgpower/ui/layouts/big_dial_body.dart';
 import 'package:lgpower/ui/layouts/layout_picture.dart';
+import 'package:lgpower/ui/layouts/layout_dial.dart';
 import 'package:lgpower/ui/layouts/remote_layout_view.dart';
 import 'package:lgpower/ui/layouts/slabs_body.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
@@ -193,6 +194,24 @@ void main() {
       await _tap(tester, find.text('LG TV'));
       await _tap(tester, find.text('Back to Slabs'));
       expect(find.byType(SlabsBody), findsOneWidget);
+      await unmount(tester);
+    });
+
+    testWidgets('the phone keyboard does not resize the layout behind it', (tester) async {
+      final (prefs, _) = await savedTvs(['LG TV'], layouts: {'LG TV': RemoteLayout.streaming});
+      await pumpApp(
+        tester,
+        MainScreen(client: LayoutFakeClient(prefs), prefs: prefs),
+        size: const Size(390, 844),
+        padding: const EdgeInsets.only(top: 47, bottom: 34),
+      );
+      await _settle(tester);
+      final before = tester.getRect(find.byType(LayoutDial));
+      // iOS counts the home indicator into the keyboard
+      tester.view.viewInsets = const FakeViewPadding(bottom: 336);
+      tester.view.padding = const FakeViewPadding(top: 47);
+      await _settle(tester);
+      expect(tester.getRect(find.byType(LayoutDial)), before);
       await unmount(tester);
     });
 

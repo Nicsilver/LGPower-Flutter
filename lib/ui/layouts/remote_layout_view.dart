@@ -103,7 +103,7 @@ class _RemoteLayoutViewState extends State<RemoteLayoutView> {
         final column = math.min(screen.maxWidth, RemoteLayoutView.maxColumn);
         final side = (screen.maxWidth - column) / 2;
         return Padding(
-          padding: EdgeInsets.fromLTRB(side, 0, side, 10 + MediaQuery.paddingOf(context).bottom),
+          padding: EdgeInsets.fromLTRB(side, 0, side, 10 + MediaQuery.viewPaddingOf(context).bottom),
           child: Column(
             children: [
               ConstrainedBox(
