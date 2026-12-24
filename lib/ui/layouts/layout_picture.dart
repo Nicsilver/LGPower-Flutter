@@ -47,6 +47,7 @@ class _RemotePictureState extends State<RemotePicture> {
       ..currentVolume = 18
       ..tvName = TvStore.list(prefs).where((t) => t.id == widget.tvId).firstOrNull?.name ?? ''
       ..shortcuts = widget.client.loadShortcuts(widget.tvId);
+    _controller.pictureNow = (title: _controller.shortcuts.firstOrNull?.title ?? 'YouTube', detail: 'Playing');
   }
 
   @override

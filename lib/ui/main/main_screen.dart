@@ -684,6 +684,8 @@ class _MainScreenState extends State<MainScreen>
                             Positioned.fill(
                               child: layout != RemoteLayout.full
                                   ? RemoteLayoutView(
+                                      // Another TV starts its layout afresh
+                                      key: ValueKey((layout, TvStore.activeId(_controller.prefs))),
                                       layout: layout,
                                       host: _layoutHost(),
                                       title: _title(theme),

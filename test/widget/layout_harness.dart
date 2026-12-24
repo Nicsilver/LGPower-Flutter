@@ -18,6 +18,36 @@ class LayoutFakeClient extends FakeWebOsClient {
   LayoutFakeClient(super.prefs);
 
   int powerOffs = 0;
+  final launched = <String>[];
+
+  /// One per app watch started, stopped ones included.
+  final appListeners = <void Function(Map<String, dynamic>?)>[];
+  int appStops = 0;
+  int get activeAppWatches => appListeners.length - appStops;
+
+  /// What the TV's own app list answers.
+  List<TvApp> apps = const [];
+  int appListAsks = 0;
+
+  void front(String appId) => appListeners.last({'appId': appId});
+
+  @override
+  void Function() watchForegroundApp(void Function(Map<String, dynamic>?) listener) {
+    appListeners.add(listener);
+    return () => appStops++;
+  }
+
+  @override
+  Future<(List<TvApp>, String?)> listApps() async {
+    appListAsks++;
+    return (apps, null);
+  }
+
+  @override
+  Future<Result> launchApp(String appId) async {
+    launched.add(appId);
+    return const Success();
+  }
 
   @override
   Future<Result> turnOff() async {
@@ -79,7 +109,10 @@ Future<void> pumpApp(
   Widget home, {
   Size size = const Size(412, 915),
   EdgeInsets padding = EdgeInsets.zero,
+  double textScale = 1,
 }) async {
+  tester.platformDispatcher.textScaleFactorTestValue = textScale;
+  addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
   tester.view.padding = FakeViewPadding(top: padding.top, bottom: padding.bottom);

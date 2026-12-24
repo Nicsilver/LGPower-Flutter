@@ -17,17 +17,11 @@ class TvLayoutScreen extends StatefulWidget {
     required this.client,
     required this.tvId,
     this.backLabel = 'Settings',
-    this.hasThumbSide = _ownThumbSide,
   });
 
   final WebOsClient client;
   final String tvId;
   final String backLabel;
-
-  /// Injectable for tests.
-  final bool Function(RemoteLayout) hasThumbSide;
-
-  static bool _ownThumbSide(RemoteLayout layout) => layout.hasThumbSide;
 
   @override
   State<TvLayoutScreen> createState() => _TvLayoutScreenState();
@@ -69,7 +63,7 @@ class _TvLayoutScreenState extends State<TvLayoutScreen> {
     final tv = TvStore.list(prefs).where((t) => t.id == widget.tvId).firstOrNull;
     if (tv == null) return Scaffold(backgroundColor: theme.windowBg);
     final chosen = LayoutStore.chosen(prefs, tv.id);
-    final thumb = widget.hasThumbSide(chosen);
+    final thumb = chosen.hasThumbSide;
     final left = LayoutStore.leftHanded(prefs, tv.id);
     final others = RemoteLayout.values.where((l) => l != RemoteLayout.full).toList();
     final rows = (others.length + 2) ~/ 3;

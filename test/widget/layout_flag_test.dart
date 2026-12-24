@@ -140,26 +140,26 @@ void main() {
   });
 
   testWidgets('the thumb choice is saved, and the pictures shrink to keep it on screen', (tester) async {
-    final (prefs, tvs) = await savedTvs(['LG TV'], layouts: {'LG TV': RemoteLayout.slabs});
+    final (prefs, tvs) = await savedTvs(['LG TV'], layouts: {'LG TV': RemoteLayout.oneHand});
     double pictureHeight() => tester.getSize(find.byType(RemotePicture).last).height;
 
     Future<void> open(Size size) => pumpApp(
       tester,
-      TvLayoutScreen(client: LayoutFakeClient(prefs), tvId: tvs.first.id, hasThumbSide: (_) => true),
+      TvLayoutScreen(client: LayoutFakeClient(prefs), tvId: tvs.first.id),
       size: size,
     );
 
-    await open(const Size(412, 915));
+    await open(const Size(412, 1000));
     await _settle(tester);
     expect(pictureHeight(), 196);
     await _tap(tester, find.text('Left'));
     expect(LayoutStore.leftHanded(prefs, tvs.first.id), isTrue);
     await unmount(tester);
 
-    await open(const Size(412, 560));
+    await open(const Size(412, 800));
     await _settle(tester);
     expect(pictureHeight(), lessThan(196));
-    expect(tester.getRect(find.byType(ThumbSideRow)).bottom, lessThanOrEqualTo(560));
+    expect(tester.getRect(find.byType(ThumbSideRow)).bottom, lessThanOrEqualTo(800));
     await unmount(tester);
   });
 

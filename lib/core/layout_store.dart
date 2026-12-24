@@ -7,15 +7,19 @@ import 'tv_store.dart';
 enum RemoteLayout {
   full('full', 'Full remote'),
   bigDial('big', 'Big dial'),
-  slabs('slabs', 'Slabs');
+  slabs('slabs', 'Slabs'),
+  streaming('stream', 'Streaming'),
+  oneHand('hand', 'One hand', hasThumbSide: true),
+  liveTv('live', 'Live TV'),
+  touch('touch', 'Touch');
 
-  const RemoteLayout(this.id, this.label);
+  const RemoteLayout(this.id, this.label, {this.hasThumbSide = false});
 
   final String id;
   final String label;
 
   /// Whether the Layout page asks which thumb holds the phone.
-  bool get hasThumbSide => false;
+  final bool hasThumbSide;
 
   static RemoteLayout of(String? id) => values.firstWhere((l) => l.id == id, orElse: () => full);
 }

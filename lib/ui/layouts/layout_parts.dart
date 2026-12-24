@@ -6,9 +6,11 @@ import 'package:flutter/material.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
 import '../main/key_hold.dart';
+import '../main/widgets/circle_button.dart';
 import '../main/widgets/press_scale.dart';
 import '../widgets/app_icon.dart';
 import 'layout_host.dart';
+import 'layout_math.dart';
 
 // The pieces the layouts share. Round keys are the remote's own CircleButton.
 
@@ -18,6 +20,32 @@ const tileScale = 0.95;
 ShapeBorder get tileShape => RoundedRectangleBorder(borderRadius: BorderRadius.circular(tileRadius));
 
 bool isDarkTheme(ThemeConfig theme) => theme.windowBg.computeLuminance() < 0.5;
+
+Widget powerButton(LayoutHost host, {double size = 56, double iconSize = 26}) => CircleButton(
+  size: size,
+  color: const Color(0xFFE53935),
+  semanticLabel: 'Power',
+  onTap: () => unawaited(host.controller.tapPower()),
+  onLongPress: host.onPowerIr,
+  child: AppIcon('ic_power', size: iconSize),
+);
+
+/// An icon-only key in a corner of a dial.
+Widget roundKey(
+  ThemeConfig theme, {
+  required String icon,
+  required String label,
+  required VoidCallback onTap,
+  VoidCallback? onLongPress,
+  bool active = false,
+}) => CircleButton(
+  size: streamCornerKey * 1.0,
+  color: active ? theme.btnAccentBg : theme.circleBtnBg,
+  semanticLabel: label,
+  onTap: onTap,
+  onLongPress: onLongPress,
+  child: AppIcon(icon, size: 26, color: active ? theme.btnAccentText : theme.circleBtnIconTint),
+);
 
 /// A labelled tile such as Back or Play/Pause.
 class LayoutKey extends StatelessWidget {
