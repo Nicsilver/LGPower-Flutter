@@ -1,4 +1,5 @@
 import '../main/remote_controller.dart';
+import '../main/widgets/touchpad_overlay.dart';
 
 /// What a layout is built from. A layout is another view over the remote's own
 /// actions: everything goes to [controller], except what only the screen can do.
@@ -9,6 +10,7 @@ class LayoutHost {
     required this.openKeyboard,
     required this.openShortcutSettings,
     this.onPowerIr,
+    this.touchpad,
     this.leftHanded = false,
   });
 
@@ -31,6 +33,9 @@ class LayoutHost {
 
   /// Null without an IR blaster.
   final void Function()? onPowerIr;
+
+  /// The gesture code behind every touchpad; null in a picture.
+  final TouchpadController? touchpad;
 
   final bool leftHanded;
 }

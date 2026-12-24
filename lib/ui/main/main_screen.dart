@@ -469,6 +469,7 @@ class _MainScreenState extends State<MainScreen>
     openKeyboard: _openKeyboard,
     openShortcutSettings: () => unawaited(_openSettings(showShortcuts: true)),
     onPowerIr: _hasIrEmitter ? _onPowerLongPress : null,
+    touchpad: _touchpad,
     leftHanded: LayoutStore.leftHanded(_controller.prefs, TvStore.activeId(_controller.prefs)),
   );
 

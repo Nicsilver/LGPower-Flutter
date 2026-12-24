@@ -301,13 +301,14 @@ class TouchpadController extends ChangeNotifier {
     if (_overlayDragging) _queueMove(dx * _dpr, dy * _dpr, timeStamp);
   }
 
-  void padPointerUp(int id) {
+  /// [click] false lets a lone resting finger leave without it counting as a tap.
+  void padPointerUp(int id, {bool click = true}) {
     final wasSingle = _pointers.length == 1;
     flushMoves();
     _pointers.remove(id);
     if (_pointers.isEmpty) {
       _stopPacing();
-      if (wasSingle && !_overlayDragging && !_hadSecondFinger) {
+      if (click && wasSingle && !_overlayDragging && !_hadSecondFinger) {
         Haptics.light();
         client.pointerClick();
       }
@@ -378,14 +379,28 @@ class TouchpadButton extends StatelessWidget {
   }
 }
 
-/// The touchpad that stands in for the d-pad when the setting is on. It feeds
-/// the same gesture code as the locked overlay, so moves, taps, scrolls and
-/// haptics are identical.
+/// The touchpad that stays on screen: in the d-pad's place when the setting is
+/// on, and across the Touch layout. It feeds the same gesture code as the locked
+/// overlay, so moves, taps, scrolls and haptics are identical.
 class TouchpadPad extends StatelessWidget {
-  const TouchpadPad({super.key, required this.controller, required this.size});
+  const TouchpadPad({
+    super.key,
+    required this.controller,
+    this.size,
+    this.radius = 28,
+    this.clickOnCancel = true,
+  });
 
-  final TouchpadController controller;
-  final double size;
+  /// Null in a picture of a layout, where nothing can be pressed.
+  final TouchpadController? controller;
+
+  /// The side of a square pad; null fills the room there is.
+  final double? size;
+  final double radius;
+
+  /// False where the pad reaches a screen edge: Android cancels the touch it
+  /// takes as Back, and that must not click the TV.
+  final bool clickOnCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -403,21 +418,21 @@ class TouchpadPad extends StatelessWidget {
       child: Listener(
         behavior: HitTestBehavior.opaque,
         onPointerDown: (e) {
-          if (controller.padPointerCount == 0) controller.client.warmPointer();
-          controller.padPointerDown(e.pointer, e.position);
+          if (controller?.padPointerCount == 0) controller?.client.warmPointer();
+          controller?.padPointerDown(e.pointer, e.position);
         },
-        onPointerMove: (e) => controller.padPointerMove(e.pointer, e.position, e.timeStamp),
-        onPointerUp: (e) => controller.padPointerUp(e.pointer),
-        onPointerCancel: (e) => controller.padPointerUp(e.pointer),
+        onPointerMove: (e) => controller?.padPointerMove(e.pointer, e.position, e.timeStamp),
+        onPointerUp: (e) => controller?.padPointerUp(e.pointer),
+        onPointerCancel: (e) => controller?.padPointerUp(e.pointer, click: clickOnCancel),
         child: Semantics(
           label: 'Touchpad',
           child: Container(
-            width: size,
-            height: size,
+            width: size ?? double.infinity,
+            height: size ?? double.infinity,
             alignment: Alignment.center,
             decoration: BoxDecoration(
               color: theme.dpadRingBg,
-              borderRadius: BorderRadius.circular(28),
+              borderRadius: BorderRadius.circular(radius),
             ),
             child: Opacity(
               opacity: 0.45,

@@ -184,44 +184,6 @@ int liveDial(int width, int height) => math.max(
 /// at most.
 String typedAfter(String shown, String key) => (shown.length >= 4 ? '' : shown) + key;
 
-/// A touch shorter than this is a tap.
-const tapTime = Duration(milliseconds: 300);
-
-enum TouchGesture {
-  /// Too soon to tell.
-  waiting,
-
-  /// A finger left lying there: it can still swipe, but lifting it is no longer
-  /// a tap.
-  resting,
-  ok,
-  swipeUp(DialArrow.up),
-  swipeRight(DialArrow.right),
-  swipeDown(DialArrow.down),
-  swipeLeft(DialArrow.left);
-
-  const TouchGesture([this.arrow]);
-
-  final DialArrow? arrow;
-
-  static TouchGesture swipe(DialArrow arrow) => values.firstWhere((g) => g.arrow == arrow);
-}
-
-/// What a touch that has not yet been decided amounts to, [held] after it came
-/// down and [dx], [dy] from where it did. [TouchGesture.ok] and a swipe are
-/// final for that touch.
-TouchGesture touchGesture(
-  double dx,
-  double dy,
-  Duration held, {
-  required bool lifted,
-  required double slop,
-}) {
-  if (math.sqrt(dx * dx + dy * dy) > slop) return TouchGesture.swipe(dialArrow(dx, dy));
-  if (held >= tapTime) return TouchGesture.resting;
-  return lifted ? TouchGesture.ok : TouchGesture.waiting;
-}
-
 /// The height each of [rows] rows of pictures can have so that [content], drawn
 /// with them [now] high, fits [room].
 double fittedPicture(
@@ -232,3 +194,18 @@ double fittedPicture(
   required double least,
   required double most,
 }) => math.max(least, math.min(most, (room - (content - rows * now)) / rows));
+
+const _touchPadMin = 220;
+const _touchKeysMin = 80;
+const _touchKeysMax = 112;
+const touchMinHeight = _touchPadMin + _gap + _sliderMin + _gap + _touchKeysMin;
+
+typedef TouchSizes = ({int slider, int keys});
+
+/// The slider is as tall as Big dial's on the same screen; the pad takes all the
+/// keys leave.
+TouchSizes touchSizes(int width, int height) {
+  final slider = bigDialSizes(width, height).slider;
+  final keys = (height - 2 * _gap - slider - _touchPadMin).clamp(_touchKeysMin, _touchKeysMax);
+  return (slider: slider, keys: keys);
+}

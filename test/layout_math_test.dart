@@ -133,34 +133,6 @@ void main() {
     expect(typedAfter('1234', '5'), '5');
   });
 
-  TouchGesture touch({double dx = 0, double dy = 0, required int ms, required bool lifted}) =>
-      touchGesture(dx, dy, Duration(milliseconds: ms), lifted: lifted, slop: 20);
-
-  test('a quick tap is OK', () {
-    expect(touch(ms: 80, lifted: true), TouchGesture.ok);
-    expect(touch(dx: 12, dy: -9, ms: 299, lifted: true), TouchGesture.ok);
-    expect(touch(ms: 299, lifted: false), TouchGesture.waiting);
-  });
-
-  test('a longer still touch sends nothing', () {
-    expect(touch(ms: 300, lifted: false), TouchGesture.resting);
-    expect(touch(ms: 300, lifted: true), TouchGesture.resting);
-    expect(touch(ms: 2000, lifted: true), TouchGesture.resting);
-    expect(touch(dx: 12, dy: -9, ms: 800, lifted: true), TouchGesture.resting);
-  });
-
-  test('a resting finger can still swipe', () {
-    expect(touch(dx: 90, ms: 800, lifted: false), TouchGesture.swipeRight);
-    expect(touch(dy: -30, ms: 5000, lifted: true), TouchGesture.swipeUp);
-  });
-
-  test('a swipe is the arrow it points at', () {
-    expect(touch(dx: 30, dy: 10, ms: 60, lifted: false), TouchGesture.swipeRight);
-    expect(touch(dx: -30, ms: 60, lifted: true), TouchGesture.swipeLeft);
-    expect(touch(dy: -40, ms: 120, lifted: false), TouchGesture.swipeUp);
-    expect(touch(dx: 5, dy: 25, ms: 250, lifted: false), TouchGesture.swipeDown);
-  });
-
   test('the dial is split on its diagonals', () {
     expect(dialArrow(10, -50), DialArrow.up);
     expect(dialArrow(-10, 50), DialArrow.down);
@@ -173,5 +145,16 @@ void main() {
     expect(fit(900), 196);
     expect(fit(778), 176);
     expect(fit(600), 150);
+  });
+
+  test('Touch slides the volume under the pad at Big dial\'s height', () {
+    expect(touchSizes(412, 842), (slider: 163, keys: 112));
+    expect(touchSizes(390, 709).slider, bigDialSizes(390, 709).slider);
+  });
+
+  test('Touch fits in its own minimum height', () {
+    final s = touchSizes(412, touchMinHeight);
+    expect(s, (slider: 56, keys: 80));
+    expect(touchMinHeight - 2 * 14 - s.slider - s.keys, greaterThanOrEqualTo(220));
   });
 }

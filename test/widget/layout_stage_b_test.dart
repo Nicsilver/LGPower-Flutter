@@ -11,13 +11,14 @@ import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/ui/layouts/channel_rocker.dart';
 import 'package:lgpower/ui/layouts/layout_dial.dart';
 import 'package:lgpower/ui/layouts/layout_host.dart';
+import 'package:lgpower/ui/layouts/layout_math.dart';
 import 'package:lgpower/ui/layouts/layout_picture.dart';
 import 'package:lgpower/ui/layouts/layout_slider.dart';
 import 'package:lgpower/ui/layouts/remote_layout_view.dart';
 import 'package:lgpower/ui/layouts/shortcut_tiles.dart';
-import 'package:lgpower/ui/layouts/touch_pad.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
+import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 import 'package:lgpower/ui/settings/tv_layout_screen.dart';
 import 'package:lgpower/ui/widgets/app_icon.dart';
 
@@ -42,12 +43,14 @@ class _Rig {
   final opened = <String>[];
 
   List<String> get keys => client.pressedKeys;
+  late final touchpad = TouchpadController(client: client, vsync: const TestVSync(), rootKey: GlobalKey());
 
   LayoutHost get host => LayoutHost(
     controller: controller,
     openInputs: () => opened.add('inputs'),
     openKeyboard: () => opened.add('keyboard'),
     openShortcutSettings: () => opened.add('shortcuts'),
+    touchpad: touchpad,
     leftHanded: leftHanded,
   );
 }
@@ -65,6 +68,7 @@ Future<_Rig> _pump(
   final rig = _Rig(prefs, leftHanded);
   rig.controller.shortcuts = _apps(shortcuts);
   addTearDown(rig.controller.dispose);
+  addTearDown(rig.touchpad.dispose);
   await pumpApp(
     tester,
     Theme(
@@ -273,171 +277,164 @@ void main() {
   });
 
   group('Touch', () {
-    Offset middle(WidgetTester tester) => tester.getCenter(find.byType(TouchPad));
+    final pad = find.byType(TouchpadPad);
+    List<String> moves(_Rig rig) => rig.client.frames.where((f) => f.startsWith('move:')).toList();
 
-    double grown(WidgetTester tester, Finder of) =>
-        tester.widget<AnimatedScale>(find.ancestor(of: of, matching: find.byType(AnimatedScale)).first).scale;
-    Finder arrowOf(String name) => find.byWidgetPredicate((w) => w is AppIcon && w.name == name);
-
-    testWidgets('a swipe lights its own arrow until the finger is gone', (tester) async {
-      await _pump(tester, RemoteLayout.touch);
-      final hint = tester.getTopLeft(find.text('Tap anywhere'));
-      final finger = await tester.startGesture(middle(tester));
-      await finger.moveBy(const Offset(60, 0));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 150));
-      expect(grown(tester, arrowOf('ic_arrow_right')), greaterThan(1));
-      expect(grown(tester, arrowOf('ic_arrow_left')), 1);
-      expect(tester.getTopLeft(find.text('Tap anywhere')), hint);
-      await finger.up();
-      await tester.pump(const Duration(seconds: 1));
-      expect(grown(tester, arrowOf('ic_arrow_right')), 1);
-    });
-
-    testWidgets('with Reduce Motion the highlight does not move', (tester) async {
-      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(reduceMotion: true);
-      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-      await _pump(tester, RemoteLayout.touch);
-      final finger = await tester.startGesture(middle(tester));
-      await finger.moveBy(const Offset(60, 0));
-      await tester.pump(const Duration(milliseconds: 500));
-      for (final scale in tester.widgetList<AnimatedScale>(
-        find.descendant(of: find.byType(TouchPad), matching: find.byType(AnimatedScale)),
-      )) {
-        expect(scale.duration, Duration.zero);
+    Future<void> drag(WidgetTester tester, TestGesture finger, List<Offset> steps) async {
+      for (var i = 0; i < steps.length; i++) {
+        await finger.moveBy(steps[i], timeStamp: Duration(milliseconds: 20 * (i + 1)));
+        await tester.pump(const Duration(milliseconds: 20));
       }
-      await finger.up();
-      await tester.pump(const Duration(seconds: 1));
+    }
+
+    testWidgets('the pad runs edge to edge, the volume lies under it, then the keys', (tester) async {
+      await _pump(tester, RemoteLayout.touch);
+      final surface = tester.getRect(pad);
+      final volume = tester.getRect(find.byType(LayoutSlider));
+      expect((surface.left, surface.right), (0, 412));
+      expect(tester.widget<LayoutSlider>(find.byType(LayoutSlider)).vertical, isFalse);
+      expect((volume.left, volume.right), (16, 396));
+      final sizes = touchSizes(412, (tester.getRect(_key('Home')).bottom - surface.top).round());
+      expect(volume.height, sizes.slider);
+      expect(volume.top, surface.bottom + 14);
+      expect(tester.getRect(_key('Home')).top, volume.bottom + 14);
+      expect(find.descendant(of: pad, matching: find.byType(Text)), findsNothing);
+      expect(tester.widget<AppIcon>(find.descendant(of: pad, matching: find.byType(AppIcon))).name, 'ic_touchpad');
     });
 
-    testWidgets('a tap is OK; Back, Play/Pause and Home', (tester) async {
+    testWidgets('a tablet keeps the pad in the column', (tester) async {
+      await _pump(tester, RemoteLayout.touch, size: const Size(820, 1180));
+      expect((tester.getRect(pad).left, tester.getRect(pad).right), (170, 650));
+    });
+
+    testWidgets('the finger moves the cursor every way without lifting, and presses no key', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch);
-      await tester.tapAt(middle(tester));
-      await tester.pump(const Duration(milliseconds: 100));
-      expect(rig.keys, ['ENTER']);
+      final finger = await tester.startGesture(tester.getCenter(pad));
+      await drag(tester, finger, const [
+        Offset(30, 0),
+        Offset(20, 0),
+        Offset(0, 20),
+        Offset(-20, -20),
+        Offset(15, 15),
+      ]);
+      await finger.up();
       await tester.pump(const Duration(seconds: 1));
+      expect(moves(rig), ['move:30,0', 'move:20,0', 'move:0,20', 'move:-20,-20', 'move:15,15']);
+      expect(rig.client.frames, isNot(contains('click')));
+      expect(rig.keys, isEmpty);
+    });
+
+    testWidgets('a tap clicks; Back, Play/Pause and Home', (tester) async {
+      final rig = await _pump(tester, RemoteLayout.touch);
+      await tester.tap(pad);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(rig.client.frames, ['click']);
       await _press(tester, _key('Back'));
       await _press(tester, _key('Home'));
       await _press(tester, _key('Play/Pause'));
-      expect(rig.keys.take(3), ['ENTER', 'BACK', 'HOME']);
-      expect(rig.keys, hasLength(4));
+      expect(rig.keys.take(2), ['BACK', 'HOME']);
+      expect(rig.keys, hasLength(3));
       await tester.pump(const Duration(seconds: 2));
     });
 
-    testWidgets('a resting finger sends nothing when lifted', (tester) async {
+    testWidgets('two fingers scroll, and neither lifting clicks', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch);
-      final finger = await tester.startGesture(middle(tester));
-      await tester.pump(const Duration(milliseconds: 500));
-      await finger.moveBy(const Offset(8, 5));
-      await finger.up();
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, isEmpty);
-    });
-
-    testWidgets('a resting finger can still swipe', (tester) async {
-      final rig = await _pump(tester, RemoteLayout.touch);
-      final finger = await tester.startGesture(middle(tester));
-      await tester.pump(const Duration(milliseconds: 900));
-      await finger.moveBy(const Offset(0, -40), timeStamp: const Duration(milliseconds: 900));
-      await finger.up(timeStamp: const Duration(milliseconds: 950));
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, ['UP']);
-    });
-
-    for (final (key, by) in [
-      ('UP', const Offset(0, -60)),
-      ('DOWN', const Offset(0, 60)),
-      ('LEFT', const Offset(-60, 0)),
-      ('RIGHT', const Offset(60, 0)),
-    ]) {
-      testWidgets('a swipe is one $key', (tester) async {
-        final rig = await _pump(tester, RemoteLayout.touch);
-        final finger = await tester.startGesture(middle(tester));
-        await finger.moveBy(by);
-        // Turning back on the same touch changes nothing
-        await finger.moveBy(by * -2);
-        await finger.up();
-        await tester.pump(const Duration(seconds: 1));
-        expect(rig.keys, [key]);
-      });
-    }
-
-    testWidgets('swipe and hold repeats until the finger lifts', (tester) async {
-      final rig = await _pump(tester, RemoteLayout.touch);
-      final finger = await tester.startGesture(middle(tester));
-      await finger.moveBy(const Offset(60, 0));
-      await tester.pump(const Duration(milliseconds: 390));
-      expect(rig.keys, ['RIGHT']);
-      await tester.pump(const Duration(milliseconds: 260));
-      expect(rig.keys, ['RIGHT', 'RIGHT', 'RIGHT']);
-      await finger.up();
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, hasLength(3));
-    });
-
-    testWidgets('only the finger that landed on an empty pad is read', (tester) async {
-      final rig = await _pump(tester, RemoteLayout.touch);
-      final at = middle(tester);
+      final at = tester.getCenter(pad);
       final first = await tester.startGesture(at, pointer: 1);
-      final second = await tester.startGesture(at + const Offset(40, 40), pointer: 2);
-      await second.moveBy(const Offset(0, 90));
+      final second = await tester.startGesture(at + const Offset(40, 0), pointer: 2);
+      for (var i = 1; i <= 3; i++) {
+        await first.moveBy(const Offset(0, 36), timeStamp: Duration(milliseconds: 20 * i));
+        await second.moveBy(const Offset(0, 36), timeStamp: Duration(milliseconds: 20 * i));
+      }
       await first.up();
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(rig.keys, ['ENTER']);
-      // The second still lies there, so a third is not read either
-      final third = await tester.startGesture(at, pointer: 3);
-      await third.up();
       await second.up();
       await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, ['ENTER']);
-      await tester.tapAt(at);
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, ['ENTER', 'ENTER']);
+      expect(rig.client.frames, isNotEmpty);
+      expect(rig.client.frames.where((f) => !f.startsWith('scroll:')), isEmpty);
     });
 
-    testWidgets('a cancelled touch sends nothing and lets go of a held arrow', (tester) async {
+    testWidgets('the volume slider and the pad each keep their own finger', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch);
-      final still = await tester.startGesture(middle(tester), pointer: 1);
-      await still.cancel();
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, isEmpty);
-      final swiped = await tester.startGesture(middle(tester), pointer: 2);
-      await swiped.moveBy(const Offset(0, 60));
-      await swiped.cancel();
-      await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, ['DOWN']);
-    });
-
-    testWidgets('a pad taken away mid-swipe lets go of the arrow', (tester) async {
-      final rig = await _pump(tester, RemoteLayout.touch);
-      final finger = await tester.startGesture(middle(tester));
-      await finger.moveBy(const Offset(60, 0));
-      await tester.pumpWidget(const SizedBox.shrink());
-      await finger.moveBy(const Offset(0, 60));
+      final volume = tester.getRect(find.byType(LayoutSlider));
+      final level = await tester.startGesture(volume.centerLeft + const Offset(100, 0), pointer: 1);
+      final finger = await tester.startGesture(tester.getCenter(pad), pointer: 2);
+      await level.moveBy(const Offset(120, 0));
+      await drag(tester, finger, const [Offset(0, 30), Offset(0, 30)]);
+      await level.up();
       await finger.up();
       await tester.pump(const Duration(seconds: 1));
-      expect(tester.takeException(), isNull);
-      expect(rig.keys, ['RIGHT']);
+      expect(moves(rig), ['move:0,30', 'move:0,30']);
+      expect(rig.client.setVolumeCalls, isNotEmpty);
+      expect(rig.client.frames.where((f) => !f.startsWith('move:')), isEmpty);
     });
 
-    testWidgets('a vertical swipe stays on the pad when the page can scroll', (tester) async {
+    testWidgets('a touch the system takes away does not click', (tester) async {
+      final rig = await _pump(tester, RemoteLayout.touch);
+      final finger = await tester.startGesture(tester.getCenter(pad));
+      await finger.cancel();
+      await tester.pump(const Duration(seconds: 1));
+      expect(rig.client.frames, isEmpty);
+      await tester.tap(pad);
+      await tester.pump(const Duration(seconds: 1));
+      expect(rig.client.frames, ['click']);
+    });
+
+    testWidgets('the Back gesture is held off low on the pad, and given back under another screen', (tester) async {
+      const channel = MethodChannel('com.nic.lgpower/gestures');
+      final sent = <List<Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (call) async {
+        sent.add(call.arguments as List<Object?>);
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      await _pump(tester, RemoteLayout.touch);
+      final surface = tester.getRect(pad);
+      final [left as int, top as int, right as int, bottom as int] = sent.last;
+      expect((left, right, bottom - top), (0, 412, 200));
+      expect(top, greaterThanOrEqualTo(surface.center.dy.floor()));
+      expect(bottom, lessThanOrEqualTo(surface.bottom.ceil()));
+      Navigator.of(tester.element(pad)).push(MaterialPageRoute<void>(builder: (_) => const Scaffold()));
+      await tester.pumpAndSettle();
+      expect(sent.last, isEmpty);
+    });
+
+    testWidgets('a picture of the layout holds nothing off', (tester) async {
+      var calls = 0;
+      const channel = MethodChannel('com.nic.lgpower/gestures');
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async {
+        calls++;
+        return null;
+      });
+      addTearDown(() => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, null));
+      final (prefs, tvs) = await savedTvs(['TV']);
+      await pumpApp(
+        tester,
+        Scaffold(
+          body: RemotePicture(client: LayoutFakeClient(prefs), tvId: tvs.first.id, layout: RemoteLayout.touch),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(pad, findsOneWidget);
+      expect(calls, 0);
+      await unmount(tester);
+    });
+
+    testWidgets('a vertical drag stays on the pad when the page can scroll', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch, size: const Size(412, 360));
-      final before = tester.getTopLeft(find.byType(TouchPad));
+      final before = tester.getTopLeft(pad);
       final finger = await tester.startGesture(before + const Offset(100, 150));
-      for (var i = 0; i < 6; i++) {
-        await finger.moveBy(const Offset(0, -15));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+      await drag(tester, finger, List.filled(6, const Offset(0, -15)));
       await finger.up();
       await tester.pump(const Duration(seconds: 1));
-      expect(rig.keys, ['UP']);
-      expect(tester.getTopLeft(find.byType(TouchPad)), before);
+      expect(moves(rig), isNotEmpty);
+      expect(tester.getTopLeft(pad), before);
     });
 
-    testWidgets('on iOS the pad keeps a swipe from the edge that would go back', (tester) async {
+    testWidgets('on iOS the pad keeps a drag from the edge that would go back', (tester) async {
       final (prefs, _) = await savedTvs(['TV']);
       final rig = _Rig(prefs, false);
       addTearDown(rig.controller.dispose);
+      addTearDown(rig.touchpad.dispose);
       final navigator = GlobalKey<NavigatorState>();
       await pumpApp(
         tester,
@@ -454,20 +451,28 @@ void main() {
           builder: (_) => Theme(
             data: ThemeData(platform: TargetPlatform.iOS),
             // The pad at the very edge, where the back swipe starts
-            child: Scaffold(body: TouchPad(host: rig.host)),
+            child: Scaffold(body: TouchpadPad(controller: rig.touchpad)),
           ),
         ),
       );
       await tester.pumpAndSettle();
       final finger = await tester.startGesture(const Offset(3, 400));
-      for (var i = 0; i < 10; i++) {
-        await finger.moveBy(const Offset(30, 0));
-        await tester.pump(const Duration(milliseconds: 16));
-      }
+      await drag(tester, finger, List.filled(10, const Offset(30, 0)));
       await finger.up();
       await tester.pumpAndSettle();
-      expect(rig.keys, ['RIGHT']);
-      expect(find.byType(TouchPad), findsOneWidget);
+      expect(moves(rig), hasLength(10));
+      expect(pad, findsOneWidget);
+    });
+
+    testWidgets('the remote screen hands the layout its touchpad', (tester) async {
+      final (prefs, _) = await savedTvs(['TV'], layouts: {'TV': RemoteLayout.touch});
+      final client = LayoutFakeClient(prefs);
+      await pumpApp(tester, MainScreen(client: client, prefs: prefs));
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.tap(pad);
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.frames, ['click']);
+      await unmount(tester);
     });
   });
 
@@ -565,7 +570,7 @@ void main() {
       // Another TV, another layout
       await tap(tester, find.text('Living room'));
       await tap(tester, find.text('Bedroom'));
-      expect(find.byType(TouchPad), findsOneWidget);
+      expect(find.byType(TouchpadPad), findsOneWidget);
       expect(client.activeAppWatches, 0);
       await tap(tester, find.text('Bedroom'));
       await tap(tester, find.text('Living room'));

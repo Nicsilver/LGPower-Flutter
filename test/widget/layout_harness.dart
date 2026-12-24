@@ -7,6 +7,7 @@ import 'package:wakelock_plus_platform_interface/messages.g.dart';
 import 'package:lgpower/core/layout_store.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tv_store.dart';
+import 'package:lgpower/net/pointer_session.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/theme/theme_manager.dart';
 
@@ -31,6 +32,13 @@ class LayoutFakeClient extends FakeWebOsClient {
 
   void front(String appId) => appListeners.last({'appId': appId});
 
+  /// What a touchpad sent over the pointer socket.
+  final frames = <String>[];
+  late final _pointer = _RecordingPointer(tvIp, prefs, frames);
+
+  @override
+  PointerSession pointerSession() => _pointer;
+
   @override
   void Function() watchForegroundApp(void Function(Map<String, dynamic>?) listener) {
     appListeners.add(listener);
@@ -54,6 +62,24 @@ class LayoutFakeClient extends FakeWebOsClient {
     powerOffs++;
     return const Success();
   }
+}
+
+class _RecordingPointer extends PointerSession {
+  _RecordingPointer(super.ip, super.prefs, this.frames) : super.blocked();
+
+  final List<String> frames;
+
+  @override
+  bool get isUsable => true;
+
+  @override
+  void click() => frames.add('click');
+
+  @override
+  void move(double dx, double dy) => frames.add('move:${dx.toInt()},${dy.toInt()}');
+
+  @override
+  void scroll(double dx, double dy) => frames.add('scroll:${dx.toInt()},${dy.toInt()}');
 }
 
 void mockPlatform() {

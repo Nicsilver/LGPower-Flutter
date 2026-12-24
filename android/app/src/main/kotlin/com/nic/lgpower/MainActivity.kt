@@ -1,7 +1,10 @@
 package com.nic.lgpower
 
+import android.graphics.Rect
 import android.hardware.ConsumerIrManager
+import android.os.Build
 import android.view.KeyEvent
+import android.view.View
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -9,6 +12,7 @@ import io.flutter.plugin.common.MethodChannel
 private const val IR_CHANNEL = "com.nic.lgpower/ir"
 private const val VOLUME_CHANNEL = "com.nic.lgpower/volume_buttons"
 private const val WIFI_CHANNEL = "com.nic.lgpower/wifi"
+private const val GESTURE_CHANNEL = "com.nic.lgpower/gestures"
 
 class MainActivity : FlutterActivity() {
     private var volumeChannel: MethodChannel? = null
@@ -66,6 +70,18 @@ class MainActivity : FlutterActivity() {
                 "wifiInfo" -> result.success(wifiRadio.info())
                 else -> result.notImplemented()
             }
+        }
+
+        // The rect is in the Flutter view's pixels; an empty list clears it. Before Android 10
+        // there is no Back gesture to hold off.
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GESTURE_CHANNEL).setMethodCallHandler { call, result ->
+            if (call.method != "exclude") return@setMethodCallHandler result.notImplemented()
+            val edges = (call.arguments as? List<*>)?.filterIsInstance<Int>().orEmpty()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                findViewById<View>(FLUTTER_VIEW_ID)?.systemGestureExclusionRects =
+                    if (edges.size == 4) listOf(Rect(edges[0], edges[1], edges[2], edges[3])) else emptyList()
+            }
+            result.success(null)
         }
 
         val irManager = getSystemService(CONSUMER_IR_SERVICE) as? ConsumerIrManager

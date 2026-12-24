@@ -2,18 +2,15 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../main/widgets/touchpad_overlay.dart';
+import '../widgets/back_gesture_exclusion.dart';
 import 'layout_host.dart';
+import 'layout_math.dart';
 import 'layout_parts.dart';
 import 'layout_slider.dart';
-import 'touch_pad.dart';
 
-const _padMin = 220;
-const _bottomMin = 80;
-const _bottomMax = 112;
-const touchMinHeight = _padMin + 14 + _bottomMin;
-
-/// A large touch surface beside the volume, with Back, Play/Pause and Home under
-/// it.
+/// A touchpad from edge to edge, the volume lying under it, then Back,
+/// Play/Pause and Home.
 class TouchBody extends StatelessWidget {
   const TouchBody({super.key, required this.host, required this.size});
 
@@ -22,29 +19,29 @@ class TouchBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final s = touchSizes(size.width.floor(), size.height.floor());
+    const around = EdgeInsets.fromLTRB(16, 14, 16, 0);
     const space = SizedBox(width: 14);
-    final bottom = (size.height.floor() - 14 - _padMin).clamp(_bottomMin, _bottomMax);
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Expanded(child: TouchPad(host: host)),
-                space,
-                SizedBox(
-                  width: 72,
-                  child: LayoutSlider(host: host, vertical: true, radius: 999, iconSize: 28),
-                ),
-              ],
-            ),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: BackGestureExclusion(
+            enabled: host.touchpad != null,
+            child: TouchpadPad(controller: host.touchpad, radius: 0, clickOnCancel: false),
           ),
-          const SizedBox(height: 14),
-          SizedBox(
-            height: bottom.toDouble(),
+        ),
+        Padding(
+          padding: around,
+          child: SizedBox(
+            height: s.slider.toDouble(),
+            child: LayoutSlider(host: host, vertical: false, radius: 999, iconSize: 32),
+          ),
+        ),
+        Padding(
+          padding: around,
+          child: SizedBox(
+            height: s.keys.toDouble(),
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -64,8 +61,8 @@ class TouchBody extends StatelessWidget {
               ],
             ),
           ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }
