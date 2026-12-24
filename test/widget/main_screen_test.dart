@@ -623,6 +623,15 @@ void main() {
     });
   });
 
+  test('a disposed controller starts no watch', () async {
+    final prefs = await _freshPrefs();
+    final client = FakeWebOsClient(prefs);
+    final controller = RemoteController(client: client, prefs: prefs);
+    controller.dispose();
+    controller.startWatching();
+    expect(client.mediaListeners, isEmpty);
+  });
+
   testWidgets('colour row opens on tap and closes on an outside tap', (
     tester,
   ) async {

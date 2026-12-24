@@ -200,6 +200,9 @@ class RemoteController extends ChangeNotifier {
   // ---------------------------------------------------------------------
 
   void startWatching() {
+    // Auto-discovery can finish after the screen is gone, and nothing would
+    // stop a watch started then
+    if (_disposed) return;
     // Without this a second call (resume, returning from a pushed screen, the
     // auto-discovery finishing) leaves the previous watch loop running and
     // reconnecting beside the new one.
