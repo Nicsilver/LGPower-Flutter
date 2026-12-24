@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -792,14 +793,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
         if (order.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(left: 8, right: 8, bottom: 8),
-            child: GridView.count(
-              crossAxisCount: 4,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              children: [
-                for (var i = 0; i < order.length; i++)
-                  _buildGridItem(theme, i, order[i], i < _selected.length),
-              ],
+            child: LayoutBuilder(
+              builder: (context, box) {
+                final cell = box.maxWidth / 4;
+                // Square until large text makes the name taller than the cell has room for
+                final tile = 65 + MediaQuery.textScalerOf(context).scale(10) * 1.5;
+                return GridView.count(
+                  crossAxisCount: 4,
+                  childAspectRatio: cell / math.max(cell, tile),
+                  shrinkWrap: true,
+                  physics: const NeverScrollableScrollPhysics(),
+                  children: [
+                    for (var i = 0; i < order.length; i++)
+                      _buildGridItem(theme, i, order[i], i < _selected.length),
+                  ],
+                );
+              },
             ),
           ),
         const RowDivider(),
