@@ -31,8 +31,15 @@ class ToastMessage {
 /// `sendCommand` toast wrapper. Layout, the numpad/colour-row page swap and
 /// pickers stay in `main_screen.dart`.
 class RemoteController extends ChangeNotifier {
-  RemoteController({required this.client, required this.prefs, TvIpHeal? heal})
-    : _heal = heal ?? TvIpHeal(prefs);
+  RemoteController({
+    required this.client,
+    required this.prefs,
+    TvIpHeal? heal,
+    this.discover = discoverTvs,
+  }) : _heal = heal ?? TvIpHeal(prefs);
+
+  /// Injectable for tests; the real search opens sockets.
+  final Future<List<String>> Function() discover;
 
   final WebOsClient client;
   final Prefs prefs;
@@ -57,6 +64,7 @@ class RemoteController extends ChangeNotifier {
 
   int _wakeGen = 0;
   bool _discovering = false;
+  bool _paused = false;
   bool _watching = false;
   void Function()? _stopWatching;
 
@@ -116,6 +124,7 @@ class RemoteController extends ChangeNotifier {
   /// onResume: rebuild the shared session, re-read the right-pill pref,
   /// rebuild shortcuts, restore cached levels, start watching.
   Future<void> onResume() async {
+    _paused = false;
     try {
       unawaited(client.resumeConnection());
     } catch (e) {
@@ -144,6 +153,7 @@ class RemoteController extends ChangeNotifier {
   /// loops are left alone -- they stop themselves on drag end, same as the
   /// Kotlin source.
   void onPause() {
+    _paused = true;
     _heal.end();
     _watching = false;
     _stopWatching?.call();
@@ -256,7 +266,10 @@ class RemoteController extends ChangeNotifier {
     if (_discovering) return;
     _discovering = true;
     try {
-      final found = await discoverTvs();
+      final found = await discover();
+      // Left meanwhile, or given an address some other way: the next resume
+      // starts whatever is needed
+      if (_paused || client.tvIp.isNotEmpty) return;
       if (found.isNotEmpty) {
         await client.saveTvIp(found.first);
         startWatching();
