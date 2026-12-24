@@ -12,6 +12,11 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      testflight:
+        description: Upload this iOS build to TestFlight (needs an unused build number)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -31,6 +36,7 @@ jobs:
 
   android:
     needs: test
+    if: ${{ !inputs.testflight }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,10 +131,10 @@ jobs:
           name: lgpower-${{ github.ref_name }}-ios
           path: build/ios/ipa/*.ipa
 
-      # Only when a tag is pushed: Apple refuses a build number it has seen before,
-      # so a dispatch run must not consume one.
+      # Apple refuses a build number it has seen before, so a dispatch run only
+      # consumes one when asked to.
       - name: Upload to TestFlight
-        if: startsWith(github.ref, 'refs/tags/')
+        if: startsWith(github.ref, 'refs/tags/') || inputs.testflight
         uses: apple-actions/upload-testflight-build@14df18fee5a4ff3b76971dd382f033494a0194e9 # v5.5.0
         with:
           app-path: ${{ env.IPA }}
