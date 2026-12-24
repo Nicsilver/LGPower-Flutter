@@ -1,15 +1,14 @@
-import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../../../core/haptics.dart';
+import '../../../theme/theme_config.dart';
 import '../../../theme/theme_manager.dart';
+import '../../layouts/layout_math.dart';
 import '../../widgets/app_icon.dart';
+import '../key_hold.dart';
 import '../remote_controller.dart';
 import 'circle_button.dart';
-
-enum _Sector { up, right, down, left }
 
 /// The d-pad ring, wedge highlight and OK button (spec §3.1 g2, §5). The
 /// four arrows skip the global press-scale animation on purpose -- Android's
@@ -30,54 +29,31 @@ class Dpad extends StatefulWidget {
 }
 
 class _DpadState extends State<Dpad> {
-  _Sector? _sector;
-  Timer? _initialDelay;
-  Timer? _repeat;
-  Object? _hold;
+  DialArrow? _sector;
+  KeyHold? _hold;
 
-  void _cancelTimers() {
-    _initialDelay?.cancel();
-    _initialDelay = null;
-    _repeat?.cancel();
-    _repeat = null;
-  }
-
-  void _start(_Sector sector, String keyCode) {
+  void _start(DialArrow sector, String keyCode) {
     setState(() => _sector = sector);
-    unawaited(widget.controller.pressSimple(keyCode));
-    _endHold();
-    final hold = _hold = Object();
-    _initialDelay = Timer(const Duration(milliseconds: 400), () {
-      _repeat = Timer.periodic(const Duration(milliseconds: 120), (_) {
-        Haptics.selection();
-        unawaited(widget.controller.client.pressKey(keyCode, hold: hold));
-      });
-    });
+    _hold?.release();
+    _hold = KeyHold(widget.controller, keyCode);
   }
 
   void _end() {
     setState(() => _sector = null);
-    _endHold();
-  }
-
-  // Repeats still queued behind a slow connect must not fire after release.
-  void _endHold() {
-    _cancelTimers();
-    final hold = _hold;
+    _hold?.release();
     _hold = null;
-    if (hold != null) widget.controller.client.endHold(hold);
   }
 
   @override
   void dispose() {
-    _endHold();
+    _hold?.release();
     super.dispose();
   }
 
   Widget _arrow({
     required Alignment alignment,
     required EdgeInsets margin,
-    required _Sector sector,
+    required DialArrow sector,
     required String icon,
     required String keyCode,
     required String semanticLabel,
@@ -112,8 +88,7 @@ class _DpadState extends State<Dpad> {
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
-    final highlight =
-        theme.id == 'light' ? const Color(0x20000000) : const Color(0x33FFFFFF);
+    final highlight = dpadHighlight(theme);
     return SizedBox(
       width: widget.size,
       height: widget.size,
@@ -124,12 +99,12 @@ class _DpadState extends State<Dpad> {
             decoration: BoxDecoration(color: theme.dpadRingBg, shape: BoxShape.circle),
           ),
           Positioned.fill(
-            child: CustomPaint(painter: _DpadHighlightPainter(sector: _sector, color: highlight)),
+            child: CustomPaint(painter: DpadHighlightPainter(sector: _sector, color: highlight)),
           ),
           _arrow(
             alignment: Alignment.topCenter,
             margin: const EdgeInsets.only(top: 4),
-            sector: _Sector.up,
+            sector: DialArrow.up,
             icon: 'ic_arrow_up',
             keyCode: 'UP',
             semanticLabel: 'Up',
@@ -138,7 +113,7 @@ class _DpadState extends State<Dpad> {
           _arrow(
             alignment: Alignment.bottomCenter,
             margin: const EdgeInsets.only(bottom: 4),
-            sector: _Sector.down,
+            sector: DialArrow.down,
             icon: 'ic_arrow_down',
             keyCode: 'DOWN',
             semanticLabel: 'Down',
@@ -147,7 +122,7 @@ class _DpadState extends State<Dpad> {
           _arrow(
             alignment: Alignment.centerLeft,
             margin: const EdgeInsets.only(left: 4),
-            sector: _Sector.left,
+            sector: DialArrow.left,
             icon: 'ic_arrow_left',
             keyCode: 'LEFT',
             semanticLabel: 'Left',
@@ -156,7 +131,7 @@ class _DpadState extends State<Dpad> {
           _arrow(
             alignment: Alignment.centerRight,
             margin: const EdgeInsets.only(right: 4),
-            sector: _Sector.right,
+            sector: DialArrow.right,
             icon: 'ic_arrow_right',
             keyCode: 'RIGHT',
             semanticLabel: 'Right',
@@ -178,21 +153,24 @@ class _DpadState extends State<Dpad> {
   }
 }
 
+Color dpadHighlight(ThemeConfig theme) =>
+    theme.id == 'light' ? const Color(0x20000000) : const Color(0x33FFFFFF);
+
 /// Mirrors `DpadHighlightView`: a 90 degree pie slice from the d-pad's
 /// centre, clipped to the inscribed circle. Android measures angles
 /// clockwise from 3 o'clock with a y-down canvas, same convention as
 /// `Canvas.drawArc`, so the sector start angles carry over unchanged.
-class _DpadHighlightPainter extends CustomPainter {
-  _DpadHighlightPainter({required this.sector, required this.color});
+class DpadHighlightPainter extends CustomPainter {
+  DpadHighlightPainter({required this.sector, required this.color});
 
-  final _Sector? sector;
+  final DialArrow? sector;
   final Color color;
 
   static const _startAnglesDeg = {
-    _Sector.up: 225.0,
-    _Sector.right: 315.0,
-    _Sector.down: 45.0,
-    _Sector.left: 135.0,
+    DialArrow.up: 225.0,
+    DialArrow.right: 315.0,
+    DialArrow.down: 45.0,
+    DialArrow.left: 135.0,
   };
 
   @override
@@ -211,6 +189,6 @@ class _DpadHighlightPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant _DpadHighlightPainter oldDelegate) =>
+  bool shouldRepaint(covariant DpadHighlightPainter oldDelegate) =>
       oldDelegate.sector != sector || oldDelegate.color != color;
 }

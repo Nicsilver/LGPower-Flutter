@@ -15,6 +15,8 @@ class PressScale extends StatefulWidget {
     this.pressedScale = 0.82,
     this.semanticLabel,
     this.rippleShape = const CircleBorder(),
+    this.pressed,
+    this.ripple,
   });
 
   final Widget child;
@@ -25,6 +27,13 @@ class PressScale extends StatefulWidget {
 
   /// Bounds the ripple to the child's outline.
   final ShapeBorder rippleShape;
+
+  /// Set by a caller that follows the finger itself (a held key); this widget
+  /// then only draws.
+  final bool? pressed;
+
+  /// Null gives a ripple to whatever can be tapped.
+  final bool? ripple;
 
   @override
   State<PressScale> createState() => _PressScaleState();
@@ -47,21 +56,34 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
   // full dip is seen even on the fastest tap.
   bool _releasePending = false;
 
-  void _onDown() {
-    if (widget.onTap == null) return;
+  @override
+  void didUpdateWidget(covariant PressScale oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.pressed == null || widget.pressed == oldWidget.pressed) return;
+    widget.pressed! ? _animateDown() : _animateUp();
+  }
+
+  void _animateDown() {
     _releasePending = false;
     _controller.reverse().whenComplete(() {
       if (_releasePending && mounted) _controller.forward();
     });
   }
 
-  void _onRelease() {
-    if (widget.onTap == null) return;
+  void _animateUp() {
     if (_controller.status == AnimationStatus.reverse) {
       _releasePending = true;
     } else {
       _controller.forward();
     }
+  }
+
+  void _onDown() {
+    if (widget.onTap != null) _animateDown();
+  }
+
+  void _onRelease() {
+    if (widget.onTap != null) _animateUp();
   }
 
   @override
@@ -89,7 +111,11 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
           onLongPress: widget.onLongPress,
           child: ScaleTransition(
             scale: _controller,
-            child: PointerRipple(shape: widget.rippleShape, enabled: widget.onTap != null, child: widget.child),
+            child: PointerRipple(
+              shape: widget.rippleShape,
+              enabled: widget.ripple ?? widget.onTap != null,
+              child: widget.child,
+            ),
           ),
         ),
       ),

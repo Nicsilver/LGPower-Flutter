@@ -19,6 +19,8 @@ Future<void> showPickerSheet(
   required List<PickerRow> rows,
   required ValueChanged<String> onSelect,
   ValueChanged<String>? onLongPress,
+  // A card of its own for what is not one of the choices above
+  (String id, String label)? footer,
 }) {
   final theme = AppTheme.of(context);
   return showModalBottomSheet<void>(
@@ -35,6 +37,26 @@ Future<void> showPickerSheet(
     // top of the windowBg container painting its own 20dp top radius below.
     shape: const RoundedRectangleBorder(),
     builder: (sheetContext) {
+      Widget tile(PickerRow row, {required bool longPress}) => _PickerRowTile(
+        row: row,
+        theme: theme,
+        onTap: () async {
+          // Let the ripple show before the sheet goes away.
+          await Future.delayed(const Duration(milliseconds: 110));
+          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+          onSelect(row.$1);
+        },
+        onLongPress: !longPress || onLongPress == null
+            ? null
+            : () {
+                // Flutter has no equivalent of Android's
+                // HapticFeedbackConstants.LONG_PRESS; heavy is the closest
+                // built-in analog.
+                Haptics.heavy();
+                Navigator.of(sheetContext).pop();
+                onLongPress(row.$1);
+              },
+      );
       return Container(
         padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
         decoration: BoxDecoration(
@@ -54,42 +76,25 @@ Future<void> showPickerSheet(
             ),
             Flexible(
               child: SingleChildScrollView(
-                child: SurfaceCard(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      for (var i = 0; i < rows.length; i++) ...[
-                        if (i > 0) const RowDivider(),
-                        _InView(
-                          active: rows[i].$3,
-                          child: _PickerRowTile(
-                            row: rows[i],
-                            theme: theme,
-                            onTap: () async {
-                              // Let the ripple show before the sheet goes away.
-                              await Future.delayed(
-                                const Duration(milliseconds: 110),
-                              );
-                              if (sheetContext.mounted) {
-                                Navigator.of(sheetContext).pop();
-                              }
-                              onSelect(rows[i].$1);
-                            },
-                            onLongPress: onLongPress == null
-                                ? null
-                                : () {
-                                    // Flutter has no equivalent of Android's
-                                    // HapticFeedbackConstants.LONG_PRESS; heavy
-                                    // is the closest built-in analog.
-                                    Haptics.heavy();
-                                    Navigator.of(sheetContext).pop();
-                                    onLongPress(rows[i].$1);
-                                  },
-                          ),
-                        ),
-                      ],
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SurfaceCard(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < rows.length; i++) ...[
+                            if (i > 0) const RowDivider(),
+                            _InView(active: rows[i].$3, child: tile(rows[i], longPress: true)),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (footer != null) ...[
+                      const SizedBox(height: 14),
+                      SurfaceCard(child: tile((footer.$1, footer.$2, false), longPress: false)),
                     ],
-                  ),
+                  ],
                 ),
               ),
             ),

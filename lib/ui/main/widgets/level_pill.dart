@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 import '../../../core/haptics.dart';
 import '../../../theme/theme_manager.dart';
 import '../../widgets/app_icon.dart';
-import 'fill_viewport_page.dart';
+import 'scroll_lock.dart';
+import 'slider_gesture.dart';
 
 /// Volume/brightness/channel pill (spec §6): a `Listener`-driven touch state
 /// machine rather than a `GestureDetector`, because tap-vs-drag and the
@@ -73,18 +74,14 @@ class LevelPill extends StatefulWidget {
 }
 
 class _LevelPillState extends State<LevelPill> {
-  double? _startY;
-  bool _dragging = false;
-  // Swiping is off and the finger travelled: neither a drag nor a tap.
-  bool _swipeIgnored = false;
-  int _lastHapticLevel = -1;
+  final _gesture = SliderGesture();
   bool _showTop = false;
   bool _showBottom = false;
   Timer? _initialDelay;
   Timer? _repeat;
   bool _repeatIsUp = false;
 
-  int _levelFromY(double y) => (((1 - y / widget.height) * 100).toInt()).clamp(0, 100);
+  int _levelFromY(double y) => levelAt(y, widget.height, vertical: true);
 
   void _cancelTimers() {
     _initialDelay?.cancel();
@@ -110,12 +107,9 @@ class _LevelPillState extends State<LevelPill> {
   void _onDown(PointerDownEvent event) {
     // Claim the gesture before the page's own scrollable can start a
     // competing vertical drag (Kotlin's requestDisallowInterceptTouchEvent).
-    FillViewportPage.scrollLockOf(context)?.value = true;
+    ScrollLock.of(context)?.value = true;
     final y = event.localPosition.dy;
-    _startY = y;
-    _dragging = false;
-    _swipeIgnored = false;
-    _lastHapticLevel = -1;
+    _gesture.down(y);
     final isTop = y < widget.height / 2;
     setState(() {
       _showTop = isTop;
@@ -138,29 +132,21 @@ class _LevelPillState extends State<LevelPill> {
   void _onMove(PointerMoveEvent event) {
     if (widget.channelMode || !widget.sliderEnabled) return;
     final y = event.localPosition.dy;
-    if (!_dragging && !_swipeIgnored && (y - _startY!).abs() > 10) {
+    if (_gesture.travel(y, swipeEnabled: widget.swipeEnabled)) {
       setState(() {
-        if (widget.swipeEnabled) {
-          _dragging = true;
-        } else {
-          _swipeIgnored = true;
-        }
         _showTop = false;
         _showBottom = false;
       });
     }
-    if (_dragging) {
+    if (_gesture.dragging) {
       final level = _levelFromY(y);
       widget.onDragMove?.call(level);
-      if (_lastHapticLevel == -1 || (level - _lastHapticLevel).abs() >= 3) {
-        Haptics.selection();
-        _lastHapticLevel = level;
-      }
+      _gesture.tick(level);
     }
   }
 
   void _onUp(PointerUpEvent event) {
-    FillViewportPage.scrollLockOf(context)?.value = false;
+    ScrollLock.of(context)?.value = false;
     _cancelTimers();
     setState(() {
       _showTop = false;
@@ -172,23 +158,23 @@ class _LevelPillState extends State<LevelPill> {
     if (widget.channelMode) {
       _fireHalf(isTop);
     } else if (widget.sliderEnabled) {
-      if (_dragging) {
+      if (_gesture.dragging) {
         widget.onDragEnd?.call(_levelFromY(y));
-      } else if (!_swipeIgnored) {
+      } else if (_gesture.isTap) {
         _fireHalf(isTop);
       }
     }
-    _dragging = false;
+    _gesture.dragging = false;
   }
 
   void _onCancel(PointerCancelEvent event) {
-    FillViewportPage.scrollLockOf(context)?.value = false;
+    ScrollLock.of(context)?.value = false;
     _cancelTimers();
     setState(() {
       _showTop = false;
       _showBottom = false;
     });
-    _dragging = false;
+    _gesture.dragging = false;
   }
 
   @override
