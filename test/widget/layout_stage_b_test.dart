@@ -19,6 +19,7 @@ import 'package:lgpower/ui/layouts/touch_pad.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
 import 'package:lgpower/ui/settings/tv_layout_screen.dart';
+import 'package:lgpower/ui/widgets/app_icon.dart';
 
 import 'layout_harness.dart';
 
@@ -274,6 +275,41 @@ void main() {
   group('Touch', () {
     Offset middle(WidgetTester tester) => tester.getCenter(find.byType(TouchPad));
 
+    double grown(WidgetTester tester, Finder of) =>
+        tester.widget<AnimatedScale>(find.ancestor(of: of, matching: find.byType(AnimatedScale)).first).scale;
+    Finder arrowOf(String name) => find.byWidgetPredicate((w) => w is AppIcon && w.name == name);
+
+    testWidgets('a swipe lights its own arrow until the finger is gone', (tester) async {
+      await _pump(tester, RemoteLayout.touch);
+      final hint = tester.getTopLeft(find.text('Tap anywhere'));
+      final finger = await tester.startGesture(middle(tester));
+      await finger.moveBy(const Offset(60, 0));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 150));
+      expect(grown(tester, arrowOf('ic_arrow_right')), greaterThan(1));
+      expect(grown(tester, arrowOf('ic_arrow_left')), 1);
+      expect(tester.getTopLeft(find.text('Tap anywhere')), hint);
+      await finger.up();
+      await tester.pump(const Duration(seconds: 1));
+      expect(grown(tester, arrowOf('ic_arrow_right')), 1);
+    });
+
+    testWidgets('with Reduce Motion the highlight does not move', (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(reduceMotion: true);
+      addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _pump(tester, RemoteLayout.touch);
+      final finger = await tester.startGesture(middle(tester));
+      await finger.moveBy(const Offset(60, 0));
+      await tester.pump(const Duration(milliseconds: 500));
+      for (final scale in tester.widgetList<AnimatedScale>(
+        find.descendant(of: find.byType(TouchPad), matching: find.byType(AnimatedScale)),
+      )) {
+        expect(scale.duration, Duration.zero);
+      }
+      await finger.up();
+      await tester.pump(const Duration(seconds: 1));
+    });
+
     testWidgets('a tap is OK; Back, Play/Pause and Home', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch);
       await tester.tapAt(middle(tester));
@@ -292,8 +328,6 @@ void main() {
       final rig = await _pump(tester, RemoteLayout.touch);
       final finger = await tester.startGesture(middle(tester));
       await tester.pump(const Duration(milliseconds: 500));
-      final hint = find.ancestor(of: find.text('Tap anywhere'), matching: find.byType(Visibility));
-      expect(tester.widget<Visibility>(hint.first).visible, isFalse);
       await finger.moveBy(const Offset(8, 5));
       await finger.up();
       await tester.pump(const Duration(seconds: 1));

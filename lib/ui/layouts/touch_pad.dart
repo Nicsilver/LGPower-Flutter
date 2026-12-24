@@ -17,6 +17,11 @@ const _radius = 36.0;
 const _slop = 20.0;
 const _feedbackTime = Duration(milliseconds: 220);
 const _arrowSize = 34.0;
+const _lightTime = Duration(milliseconds: 120);
+const _fadeTime = Duration(milliseconds: 200);
+const _pulseTime = Duration(milliseconds: 110);
+const _grown = 1.25;
+const _pulseGrowth = 0.1;
 
 const _arrows = {
   DialArrow.up: ('UP', 'ic_arrow_up', 'Up'),
@@ -37,7 +42,9 @@ class TouchPad extends StatefulWidget {
   State<TouchPad> createState() => _TouchPadState();
 }
 
-class _TouchPadState extends State<TouchPad> {
+class _TouchPadState extends State<TouchPad> with SingleTickerProviderStateMixin {
+  late final _pulse = AnimationController(vsync: this, duration: _pulseTime);
+
   // Every finger on the pad: only one that lands on an empty pad is read
   final _fingers = <int>{};
   int? _finger;
@@ -49,7 +56,6 @@ class _TouchPadState extends State<TouchPad> {
 
   // What is drawn outlives the finger for a moment, or a flick would not be seen
   TouchGesture _shown = TouchGesture.waiting;
-  Offset _at = Offset.zero;
   Timer? _clear;
 
   bool get _decided => _gesture == TouchGesture.ok || _gesture.arrow != null;
@@ -61,7 +67,6 @@ class _TouchPadState extends State<TouchPad> {
     _start = event.localPosition;
     _downAt = event.timeStamp;
     _gesture = TouchGesture.waiting;
-    _at = event.localPosition;
     _show(TouchGesture.waiting);
     _rest?.cancel();
     _rest = Timer(tapTime, () => _decide(TouchGesture.resting));
@@ -93,8 +98,6 @@ class _TouchPadState extends State<TouchPad> {
 
   void _read(PointerEvent event, {required bool lifted}) {
     if (_decided) return;
-    _at = event.localPosition;
-    if (_gesture == TouchGesture.resting) setState(() {});
     final from = event.localPosition - _start;
     var held = event.timeStamp - _downAt;
     // Once it has rested it cannot become a tap again, whatever the clocks say
@@ -108,7 +111,7 @@ class _TouchPadState extends State<TouchPad> {
     _rest?.cancel();
     final arrow = now.arrow;
     if (arrow != null) {
-      _hold = KeyHold(widget.host.controller, _arrows[arrow]!.$1);
+      _hold = KeyHold(widget.host.controller, _arrows[arrow]!.$1, onRepeat: _beat);
     } else if (now == TouchGesture.ok) {
       _ok();
     }
@@ -127,6 +130,15 @@ class _TouchPadState extends State<TouchPad> {
     setState(() => _shown = what);
   }
 
+  // iOS reports Reduce Motion apart from the flag Android's animator scale sets
+  bool get _still =>
+      MediaQuery.disableAnimationsOf(context) ||
+      View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion;
+
+  void _beat() {
+    if (mounted && !_still) _pulse.forward(from: 0);
+  }
+
   void _ok() => unawaited(widget.host.controller.pressSimple('ENTER'));
 
   @override
@@ -134,6 +146,7 @@ class _TouchPadState extends State<TouchPad> {
     _rest?.cancel();
     _clear?.cancel();
     _hold?.release();
+    _pulse.dispose();
     super.dispose();
   }
 
@@ -170,7 +183,7 @@ class _TouchPadState extends State<TouchPad> {
             borderRadius: BorderRadius.circular(_radius),
             child: ColoredBox(
               color: theme.dpadRingBg,
-              child: ExcludeSemantics(child: LayoutBuilder(builder: (context, box) => _face(theme, box.biggest))),
+              child: ExcludeSemantics(child: _face(theme)),
             ),
           ),
         ),
@@ -178,117 +191,111 @@ class _TouchPadState extends State<TouchPad> {
     );
   }
 
-  Widget _face(ThemeConfig theme, Size size) {
+  Widget _face(ThemeConfig theme) {
     Color shade(double amount) => ColorUtil.mix(theme.dpadRingBg, theme.primaryText, amount);
     final shown = _shown;
-    final center = size.center(Offset.zero);
+    final lit = shown.arrow;
+    final rest = shown == TouchGesture.resting;
+    final answered = lit != null || shown == TouchGesture.ok;
+    final time = _still
+        ? Duration.zero
+        : shown == TouchGesture.waiting
+        ? _fadeTime
+        : _lightTime;
+
+    Widget grow(bool grown, Widget child) =>
+        AnimatedScale(scale: grown ? _grown : 1, duration: time, curve: Curves.easeOut, child: child);
+
+    Widget words(String text, TextStyle style) => AnimatedDefaultTextStyle(
+      style: DefaultTextStyle.of(context).style.merge(style),
+      duration: time,
+      curve: Curves.easeOut,
+      child: Text(text),
+    );
 
     Widget arrow(DialArrow which, Alignment at) => Align(
       alignment: at,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 22),
-        child: AppIcon(
-          _arrows[which]!.$2,
-          size: _arrowSize,
-          color: shown.arrow == which
-              ? theme.primaryText
-              : shade(shown == TouchGesture.resting ? 0.14 : 0.48),
+        child: AnimatedBuilder(
+          animation: _pulse,
+          builder: (_, child) => Transform.scale(
+            scale: lit == which ? 1 + _pulseGrowth * math.sin(math.pi * _pulse.value) : 1,
+            child: child,
+          ),
+          child: grow(
+            lit == which,
+            TweenAnimationBuilder<Color?>(
+              tween: ColorTween(
+                end: shade(
+                  lit == which
+                      ? 1
+                      : answered
+                      ? 0.22
+                      : rest
+                      ? 0.3
+                      : 0.48,
+                ),
+              ),
+              duration: time,
+              curve: Curves.easeOut,
+              builder: (_, color, _) => AppIcon(_arrows[which]!.$2, size: _arrowSize, color: color!),
+            ),
+          ),
         ),
       ),
     );
 
-    Widget circle(Offset at, double radius, Color color) => Positioned.fromRect(
-      rect: Rect.fromCircle(center: at, radius: radius),
-      child: DecoratedBox(decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+    final hint = TextStyle(
+      fontSize: 17,
+      height: 1.5,
+      color: ColorUtil.mix(
+        theme.dpadRingBg,
+        theme.secondaryText,
+        answered
+            ? 0.4
+            : rest
+            ? 0.6
+            : 1,
+      ),
     );
-
-    Widget words() {
-      final hint = TextStyle(fontSize: 17, height: 1.5, color: theme.secondaryText);
-      return Center(
-        child: FittedBox(
-          fit: BoxFit.scaleDown,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'OK',
-                style: TextStyle(
-                  fontSize: 34,
-                  height: 1.3,
-                  fontWeight: FontWeight.bold,
-                  color: shown == TouchGesture.resting ? shade(0.2) : theme.primaryText,
-                ),
-              ),
-              // Keeps OK where it was when the hint goes
-              Visibility.maintain(
-                visible: shown == TouchGesture.waiting,
-                child: Column(
-                  children: [
-                    Text('Tap anywhere', style: hint),
-                    Text('Swipe to move', style: hint),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    final swipe = shown.arrow;
     return Stack(
       children: [
         arrow(DialArrow.up, Alignment.topCenter),
         arrow(DialArrow.right, Alignment.centerRight),
         arrow(DialArrow.down, Alignment.bottomCenter),
         arrow(DialArrow.left, Alignment.centerLeft),
-        if (shown == TouchGesture.waiting || shown == TouchGesture.resting) words(),
-        if (shown == TouchGesture.resting) circle(_at, 48, shade(0.14)),
-        if (shown == TouchGesture.ok) ...[
-          circle(center, math.min(74, size.shortestSide * 0.35), theme.btnAccentBg),
-          Center(
-            child: Text(
-              'OK',
-              style: TextStyle(fontSize: 34, fontWeight: FontWeight.bold, color: theme.btnAccentText),
+        Center(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                grow(
+                  shown == TouchGesture.ok,
+                  words(
+                    'OK',
+                    TextStyle(
+                      fontSize: 34,
+                      height: 1.3,
+                      fontWeight: FontWeight.bold,
+                      color: shade(
+                        lit != null
+                            ? 0.35
+                            : rest
+                            ? 0.6
+                            : 1,
+                      ),
+                    ),
+                  ),
+                ),
+                words('Tap anywhere', hint),
+                words('Swipe to move', hint),
+              ],
             ),
           ),
-          circle(_at, 26, shade(0.27)),
-        ],
-        if (swipe != null)
-          Positioned.fill(
-            child: CustomPaint(painter: _TrailPainter(swipe, shade(0.14), theme.btnAccentBg)),
-          ),
+        ),
       ],
     );
   }
-}
-
-/// The streak and dot that show which way a swipe was taken.
-class _TrailPainter extends CustomPainter {
-  _TrailPainter(this.arrow, this.trail, this.dot);
-
-  final DialArrow arrow;
-  final Color trail;
-  final Color dot;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final c = size.center(Offset.zero);
-    canvas
-      ..translate(c.dx, c.dy)
-      // Drawn pointing right, then turned
-      ..rotate(math.pi / 2 * (arrow.index - DialArrow.right.index))
-      ..drawLine(
-        const Offset(-57, 0),
-        const Offset(17, 0),
-        Paint()
-          ..color = trail
-          ..strokeWidth = 56
-          ..strokeCap = StrokeCap.round,
-      )
-      ..drawCircle(const Offset(51, 0), 34, Paint()..color = dot);
-  }
-
-  @override
-  bool shouldRepaint(_TrailPainter old) => old.arrow != arrow || old.trail != trail || old.dot != dot;
 }
