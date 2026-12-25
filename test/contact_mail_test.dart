@@ -21,7 +21,7 @@ void main() {
       body: body,
     );
     final text = uri.toString();
-    expect(text, startsWith('mailto:nic.silver@hotmail.dk?subject=Tiny%20TV%20Remote%20feedback%20(1.40.7)&body=%0A%0A%0A'));
+    expect(text, startsWith('mailto:tinyremote@gniststudio.com?subject=Tiny%20TV%20Remote%20feedback%20(1.40.7)&body=%0A%0A%0A'));
     expect(text, isNot(contains('+')));
     expect(uri.queryParameters['body'], body);
     expect(body, contains('App: 1.40.7 (53)'));

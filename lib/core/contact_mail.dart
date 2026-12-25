@@ -10,7 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 class ContactMail {
   const ContactMail._();
 
-  static const address = 'nic.silver@hotmail.dk';
+  static const address = 'tinyremote@gniststudio.com';
 
   static String subject({required String appName, required String version}) =>
       '$appName feedback ($version)';
