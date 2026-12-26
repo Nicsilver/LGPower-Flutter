@@ -589,6 +589,10 @@ class RemoteController extends ChangeNotifier {
     currentScreenOff = true;
     _notify();
     final result = await client.turnOffScreen();
+    if (result is! Success) {
+      currentScreenOff = false;
+      _notify();
+    }
     _handleResult(result);
   }
 

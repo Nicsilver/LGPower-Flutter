@@ -18,6 +18,7 @@ import 'conn_report.dart';
 import 'keyboard.dart';
 import 'picture_modes.dart';
 import 'pointer_session.dart';
+import 'power_watch.dart';
 import 'resume_check.dart';
 import 'ssap_messages.dart' show isSsapPermissionError;
 import 'typing_support.dart';
@@ -129,6 +130,11 @@ class PresenceReported extends Presence {
   bool get screenOff => state == 'Screen Off';
 }
 
+/// Stands in for the power state on a TV that has no way to report one.
+class PresenceAssumedOn extends PresenceReported {
+  const PresenceAssumedOn() : super('Active', null);
+}
+
 class VolumeState {
   const VolumeState(this.volume, this.muted);
   final int volume;
@@ -207,6 +213,7 @@ class WebOsClient {
     this.watchReadyWait = const Duration(seconds: 5),
     this.resumeProbe = const Duration(seconds: 1),
     this.resumePointerIdle = const Duration(seconds: 30),
+    this.powerTiming = const PowerTiming(),
     void Function(String line)? connLog,
     SocketConnector? helloConnector,
   })  : _helloConnector = helloConnector ?? connectTrustAll,
@@ -248,6 +255,8 @@ class WebOsClient {
   /// A pointer idle for longer than this is replaced on resume even when the
   /// command socket answers.
   final Duration resumePointerIdle;
+
+  final PowerTiming powerTiming;
 
   Duration get _resumeGateMax => resumeProbe + const Duration(milliseconds: 500);
 
@@ -575,8 +584,8 @@ class WebOsClient {
 
   Future<Result> turnOff() => _execute('ssap://system/turnOff');
 
-  Future<Result> turnOffScreen() =>
-      _execute('ssap://com.webos.service.tvpower/power/turnOffScreen');
+  Future<Result> turnOffScreen() async =>
+      screenOffResult(await _execute('ssap://com.webos.service.tvpower/power/turnOffScreen'));
 
   Future<Result> turnOnScreen() =>
       _execute('ssap://com.webos.service.tvpower/power/turnOnScreen');
@@ -1235,23 +1244,21 @@ class WebOsClient {
 
         switch (session.state) {
           case CmdState.ready:
-            final subId = session.subscribe(_powerStateUri, (payload) {
-              // A failed update has no state; read as a state it would count
-              // as "on".
-              final state = payload?['state'] as String? ?? '';
-              _publish(
-                state.isEmpty
-                    ? const PresenceUnknown()
-                    : PresenceReported(state, _nullIfEmpty(payload?['processing'] as String?)),
-                listener,
-              );
-            });
             final since = DateTime.now();
-            await raceCancel(session.awaitDeath());
-            if (subId != null) session.unsubscribe(subId);
+            await followPowerState(session, _powerStateUri,
+                publish: (p) => _publish(p, listener),
+                cancelled: cancelCompleter.future,
+                timing: powerTiming);
             if (cancelCompleter.isCompleted) break;
             final lifetime = DateTime.now().difference(since);
-            delayMs = lifetime < const Duration(seconds: 2) && !session.replacedAsStale ? 5000 : 0;
+            final shortLived = lifetime < const Duration(seconds: 2) && !session.replacedAsStale;
+            // A TV with no power state never says it is going off; hanging up
+            // straight after registering is the only sign it gives
+            if (shortLived && _presence is PresenceAssumedOn) {
+              unreachableNeverOpened = false;
+              _publish(const PresenceUnreachable(), listener);
+            }
+            delayMs = shortLived ? 5000 : 0;
           case CmdState.needsPairing:
             _publish(const PresenceNeedsPairing(), listener);
             // The TV answers on this same socket once the prompt is accepted.
@@ -1595,5 +1602,3 @@ class WebOsClient {
     ('aiSoundPlus', 'AI Sound+'),
   ];
 }
-
-String? _nullIfEmpty(String? s) => (s == null || s.isEmpty) ? null : s;

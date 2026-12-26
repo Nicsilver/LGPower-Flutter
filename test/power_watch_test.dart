@@ -1,0 +1,218 @@
+// A TV with no power service (webOS 1.x) against an in-process fake speaking
+// plain ws://.
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:lgpower/core/prefs.dart';
+import 'package:lgpower/net/command_session.dart';
+import 'package:lgpower/net/power_watch.dart';
+import 'package:lgpower/net/webos_client.dart';
+
+const _powerUri = 'ssap://com.webos.service.tvpower/power/getPowerState';
+
+Map<String, dynamic> _error(String text) => {'type': 'error', 'error': text, 'payload': {}};
+Map<String, dynamic> get _noService => _error('404 no such service or method');
+Map<String, dynamic> _state(String state) => {
+      'type': 'response',
+      'payload': {'returnValue': true, 'state': state},
+    };
+
+class _FakeTv {
+  late HttpServer _server;
+  final _sockets = <WebSocket>[];
+
+  /// What each getPowerState ask gets, in order; the last one repeats.
+  List<Map<String, dynamic>?> power = [_noService];
+
+  /// Stops answering anything on any socket, pings aside.
+  bool silent = false;
+
+  /// Accepts the upgrade and hangs up, like a TV in standby.
+  bool refusing = false;
+
+  /// Hangs up right after the next power ask is answered.
+  int? hangUpAfterAsk;
+
+  int powerAsks = 0;
+  int unsubscribes = 0;
+
+  Future<void> start() async {
+    _server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    _server.listen((req) async {
+      final ws = await WebSocketTransformer.upgrade(req);
+      if (refusing) {
+        await ws.close();
+        return;
+      }
+      _sockets.add(ws);
+      ws.listen((raw) {
+        if (silent) return;
+        final msg = jsonDecode(raw as String) as Map<String, dynamic>;
+        final id = msg['id'];
+        void send(Map<String, dynamic> m) => ws.add(jsonEncode({...m, 'id': id}));
+        if (msg['type'] == 'register') {
+          send({
+            'type': 'registered',
+            'payload': {'client-key': 'key'},
+          });
+        } else if (msg['type'] == 'unsubscribe') {
+          unsubscribes++;
+        } else if (msg['uri'] == _powerUri) {
+          final reply = power.length > 1 ? power.removeAt(0) : power.single;
+          powerAsks++;
+          if (reply != null) send(reply);
+          if (powerAsks == hangUpAfterAsk) {
+            refusing = true;
+            ws.close();
+          }
+        } else if ('${msg['uri']}'.contains('tvpower')) {
+          send(_noService);
+        } else {
+          send({
+            'type': 'response',
+            'payload': {'returnValue': true},
+          });
+        }
+      });
+    });
+  }
+
+  void drop() {
+    refusing = true;
+    for (final s in _sockets) {
+      s.close();
+    }
+  }
+
+  Future<void> stop() => _server.close(force: true);
+
+  Future<WebSocket> connect(String url) =>
+      WebSocket.connect('ws://127.0.0.1:${_server.port}${Uri.parse(url).path}');
+}
+
+Future<void> _until(bool Function() cond) async {
+  final end = DateTime.now().add(const Duration(seconds: 5));
+  while (!cond() && DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
+  }
+  expect(cond(), isTrue, reason: 'condition not met within 5 s');
+}
+
+Future<void> _settle() => Future<void>.delayed(const Duration(milliseconds: 250));
+
+void main() {
+  late _FakeTv tv;
+  late WebOsClient client;
+  late List<Presence> events;
+
+  setUp(() async {
+    tv = _FakeTv();
+    await tv.start();
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await Prefs.load();
+    await prefs.setTvIp('127.0.0.1');
+    await prefs.setClientKey('key');
+    client = WebOsClient(prefs,
+        powerTiming: const PowerTiming(
+          confirm: Duration(milliseconds: 40),
+          askAgain: Duration(milliseconds: 60),
+          reply: Duration(milliseconds: 150),
+        ),
+        commandSessionFactory: (ip, p) => CommandSession(ip, p, connector: tv.connect));
+    events = [];
+  });
+
+  tearDown(() async {
+    client.resetConnection();
+    await tv.stop();
+  });
+
+  void watch() {
+    final stop = client.watchPower(events.add);
+    addTearDown(stop);
+  }
+
+  bool on(Presence p) => p is PresenceReported && p.isOn;
+
+  test('a TV without the power service counts as on, once, and is still asked', () async {
+    watch();
+    await _until(() => tv.powerAsks >= 4);
+    expect(events, [isA<PresenceAssumedOn>()]);
+    expect(on(await client.awaitPresence(1000)), isTrue);
+    // A refused subscription is not one the TV holds
+    expect(tv.unsubscribes, 0);
+  });
+
+  test('one refusal followed by a real state reports only the state', () async {
+    tv.power = [_noService, _state('Active Standby')];
+    watch();
+    await _until(() => events.isNotEmpty);
+    await _settle();
+    expect(events.single, isNot(isA<PresenceAssumedOn>()));
+    expect((events.single as PresenceReported).state, 'Active Standby');
+    expect(tv.powerAsks, 2);
+  });
+
+  test('a real state takes over from the assumed one', () async {
+    tv.power = [_noService, _noService, _state('Active Standby')];
+    watch();
+    await _until(() => events.length == 2);
+    await _settle();
+    expect(events.first, isA<PresenceAssumedOn>());
+    expect(on(events.last), isFalse);
+    expect(tv.powerAsks, 3);
+  });
+
+  test('other errors stay unknown and are not asked again', () async {
+    tv.power = [_error('401 insufficient permissions')];
+    watch();
+    await _until(() => events.isNotEmpty);
+    await _settle();
+    expect(events, [isA<PresenceUnknown>()]);
+    expect(tv.powerAsks, 1);
+  });
+
+  test('a dropped socket takes the assumed on back', () async {
+    watch();
+    await _until(() => events.isNotEmpty);
+    tv.drop();
+    await _until(() => events.last is PresenceUnreachable);
+    expect(on(client.presence), isFalse);
+  });
+
+  test('a TV that goes silent is dropped', () async {
+    watch();
+    await _until(() => tv.powerAsks >= 2);
+    tv.silent = true;
+    tv.refusing = true;
+    await _until(() => events.last is PresenceUnreachable);
+  });
+
+  test('a hang-up straight after the confirming answer is not left on', () async {
+    tv.hangUpAfterAsk = 2;
+    watch();
+    await _until(() => events.length >= 2);
+    expect(events.first, isA<PresenceAssumedOn>());
+    expect(events[1], isA<PresenceUnreachable>());
+  });
+
+  test('a refusal proves the socket alive on resume', () async {
+    watch();
+    await _until(() => events.isNotEmpty);
+    final accepted = tv.powerAsks;
+    await client.resumeConnection();
+    await _settle();
+    expect(tv.powerAsks, greaterThan(accepted));
+    expect(events, everyElement(isA<PresenceAssumedOn>()));
+  });
+
+  test('screen off without the service says so plainly', () async {
+    final result = await client.turnOffScreen();
+    expect((result as CmdError).message, noScreenOffMessage);
+    const other = CmdError('401 insufficient permissions');
+    expect(screenOffResult(other), same(other));
+  });
+}

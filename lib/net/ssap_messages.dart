@@ -94,6 +94,11 @@ String ssapErrorText(Map<String, dynamic> msg) {
   return '';
 }
 
+/// What a TV answers for a call its firmware does not have, such as the power
+/// service on webOS 1.x.
+bool isSsapMissingService(String text) =>
+    text.trimLeft().toLowerCase().startsWith('404 no such service or method');
+
 /// The TV refused the call because this client was not granted the
 /// permission it needs.
 bool isSsapPermissionError(String text) {

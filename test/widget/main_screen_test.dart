@@ -23,6 +23,7 @@ import 'package:lgpower/ui/main/widgets/circle_button.dart';
 import 'package:lgpower/ui/main/widgets/dpad.dart';
 import 'package:lgpower/ui/main/widgets/level_pill.dart';
 import 'package:lgpower/ui/main/widgets/numpad_page.dart';
+import 'package:lgpower/ui/main/widgets/press_scale.dart';
 import 'package:lgpower/ui/main/widgets/ripple.dart';
 import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
@@ -129,6 +130,15 @@ class FakeWebOsClient extends WebOsClient {
   Future<(String?, List<PictureMode>)> getPicturePickerState() {
     picturePickers.add(Completer());
     return picturePickers.last.future;
+  }
+
+  Result screenOffReply = const Success();
+  int screenOffCalls = 0;
+
+  @override
+  Future<Result> turnOffScreen() async {
+    screenOffCalls++;
+    return screenOffReply;
   }
 
   // Refreshed on every connect for the after-wake picker's cache; a real
@@ -859,6 +869,39 @@ void main() {
     await tester.pump();
     expect(dotColor(), const Color(0xFFFF9800));
   });
+  testWidgets('a failed Screen Off puts the button out and it takes another tap', (tester) async {
+    final prefs = await _freshPrefs();
+    final client = FakeWebOsClient(prefs);
+    await _pumpMainScreen(tester, prefs: prefs, client: client);
+
+    final button = find.byWidgetPredicate(
+      (w) => w is PressScale && w.semanticLabel == 'Screen Off',
+    );
+    Color? fill() => (tester
+            .widget<Container>(find.descendant(of: button, matching: find.byType(Container)).first)
+            .decoration! as BoxDecoration)
+        .color;
+    Future<void> tap() async {
+      await tester.tap(button);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    final idle = fill();
+    for (final failure in const [CmdError("This TV can't turn off only its screen"), NeedsPairing()]) {
+      client.screenOffReply = failure;
+      await tap();
+      expect(fill(), idle);
+    }
+    expect(client.screenOffCalls, 2);
+
+    client.screenOffReply = const Success();
+    await tap();
+    expect(fill(), isNot(idle));
+    await tap();
+    expect(client.screenOffCalls, 3);
+    await tester.pump(const Duration(seconds: 5));
+  });
+
   group('picture picker', () {
     const List<PictureMode> modes = [('cinema', 'Cinema'), ('eco', 'Eco')];
 

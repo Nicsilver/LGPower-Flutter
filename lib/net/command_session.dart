@@ -425,9 +425,11 @@ class CommandSession {
     return id;
   }
 
-  void unsubscribe(String id) {
+  /// [tellTv] is off for a subscription the TV refused and so does not hold.
+  void unsubscribe(String id, {bool tellTv = true}) {
     _subscriptions.remove(id);
     _subscriptionFrameTaps.remove(id);
+    if (!tellTv) return;
     try {
       _ws?.add(encodeSsapMessage({'id': id, 'type': 'unsubscribe'}));
     } catch (_) {
