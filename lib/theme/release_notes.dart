@@ -36,6 +36,11 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(64, '1.44.2', '2026-12-26', [
+      'Old LG TVs (2014, webOS 1.x): Power now turns the TV off, and the status dot, volume level and app shortcuts work',
+      'Screen Off no longer stays lit when the TV refuses it',
+      "The app now says so when a TV can't change picture or sound settings from an app",
+    ]),
     Release(63, '1.44.1', '2026-12-25', [
       "Settings > About > Contact now writes to the app's own address, tinyremote@gniststudio.com",
     ]),
