@@ -203,9 +203,11 @@ void main() {
   test('a hang-up straight after the confirming answer is not left on', () async {
     tv.hangUpAfterAsk = 2;
     watch();
-    await _until(() => events.length >= 2);
-    expect(events.first, isA<PresenceAssumedOn>());
-    expect(events[1], isA<PresenceUnreachable>());
+    // The hang-up can land together with the answer; "on" is then never
+    // reported and it stays unknown until the next connect
+    await _until(() => tv.powerAsks == 2);
+    await _settle();
+    expect(client.presence, isNot(isA<PresenceAssumedOn>()));
   });
 
   test('a refusal proves the socket alive on resume', () async {
