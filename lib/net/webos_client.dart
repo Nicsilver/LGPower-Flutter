@@ -135,6 +135,10 @@ class PresenceAssumedOn extends PresenceReported {
   const PresenceAssumedOn() : super('Active', null);
 }
 
+class PresenceAssumedOff extends PresenceReported {
+  const PresenceAssumedOff() : super('Power Off', null);
+}
+
 class VolumeState {
   const VolumeState(this.volume, this.muted);
   final int volume;
@@ -267,6 +271,11 @@ class WebOsClient {
   PointerSession? _sharedPointerSession;
   Directory? _iconDir;
   Presence _presence = const PresenceUnknown();
+  void Function(Presence)? _presenceListener;
+
+  /// The address of a TV with no power service that took our turnOff, and until
+  /// when it may still take connections on its way down.
+  (String, DateTime)? _turnedOff;
   final _presenceController = StreamController<Presence>.broadcast();
 
   String get tvIp => prefs.tvIp;
@@ -286,6 +295,9 @@ class WebOsClient {
       _dropPointer(where: (p) => p.ip != tvIp || (p.state != PointerState.dead && !p.isUsable));
     }
     final session = _commandSessionFactory(tvIp, prefs);
+    if (_turnedOff case (final ip, final until) when ip == session.ip) {
+      session.power = AssumedPower(offUntil: until);
+    }
     _sharedCommandSession = session;
     // The pointer socket has no ping of its own, so the command socket's
     // keepalive is what notices a silent Wi-Fi drop; a pointer session that
@@ -494,13 +506,14 @@ class WebOsClient {
   }) async {
     if (tvIp.isEmpty) return const CmdError('No TV IP configured');
     await _resumeGate.wait(_resumeGateMax);
-    final reply = await _commandSession().send(uri, payload: payload, timeoutSecs: timeoutSecs);
-    return switch (reply) {
-      CmdReplyOk() => const Success(),
-      CmdReplyNeedsPairing() => const NeedsPairing(),
-      CmdReplyErr(:final message) => CmdError(message),
-    };
+    return _resultOf(await _commandSession().send(uri, payload: payload, timeoutSecs: timeoutSecs));
   }
+
+  Result _resultOf(CmdReply reply) => switch (reply) {
+        CmdReplyOk() => const Success(),
+        CmdReplyNeedsPairing() => const NeedsPairing(),
+        CmdReplyErr(:final message) => CmdError(message),
+      };
 
   /// Ends a held d-pad key: repeats still queued for it are discarded.
   void endHold(Object hold) {
@@ -582,7 +595,19 @@ class WebOsClient {
     return pointerSession();
   }
 
-  Future<Result> turnOff() => _execute('ssap://system/turnOff');
+  Future<Result> turnOff() async {
+    if (tvIp.isEmpty) return const CmdError('No TV IP configured');
+    await _resumeGate.wait(_resumeGateMax);
+    final session = _commandSession();
+    final result = _resultOf(await session.send('ssap://system/turnOff'));
+    if (result is Success && session.power.tookTurnOff()) {
+      _turnedOff = (session.ip, DateTime.now().add(powerTiming.shutdown));
+      final listener = _presenceListener;
+      // The TV may have been switched while the reply was on its way
+      if (listener != null && session.ip == tvIp) _publish(const PresenceAssumedOff(), listener);
+    }
+    return result;
+  }
 
   Future<Result> turnOffScreen() async =>
       screenOffResult(await _execute('ssap://com.webos.service.tvpower/power/turnOffScreen'));
@@ -688,13 +713,14 @@ class WebOsClient {
 
   // WRITE_SETTINGS isn't granted to the flat (unsigned) manifest, so writes
   // go through the notifications-alert trampoline instead (spec §3.9).
-  Future<Result> setBrightness(int level) => _lunaRequest(
+  Future<Result> setBrightness(int level) =>
+      _writeSettings('picture', {'energySaving': 'off', 'backlight': '$level'});
+
+  Future<Result> _writeSettings(String category, Map<String, dynamic> settings) async =>
+      settingsResult(await _lunaRequest(
         'com.webos.settingsservice/setSystemSettings',
-        {
-          'category': 'picture',
-          'settings': {'energySaving': 'off', 'backlight': '$level'},
-        },
-      );
+        {'category': category, 'settings': settings},
+      ));
 
   Future<Result> brightnessUp() => _adjustBrightness(5);
   Future<Result> brightnessDown() => _adjustBrightness(-5);
@@ -781,13 +807,7 @@ class WebOsClient {
     }
   }
 
-  Future<Result> setPictureMode(String mode) => _lunaRequest(
-        'com.webos.settingsservice/setSystemSettings',
-        {
-          'category': 'picture',
-          'settings': {'pictureMode': mode},
-        },
-      );
+  Future<Result> setPictureMode(String mode) => _writeSettings('picture', {'pictureMode': mode});
 
   Future<String?> getSoundMode() async {
     if (tvIp.isEmpty) return null;
@@ -803,13 +823,7 @@ class WebOsClient {
     return settings?['soundMode'] as String?;
   }
 
-  Future<Result> setSoundMode(String mode) => _lunaRequest(
-        'com.webos.settingsservice/setSystemSettings',
-        {
-          'category': 'sound',
-          'settings': {'soundMode': mode},
-        },
-      );
+  Future<Result> setSoundMode(String mode) => _writeSettings('sound', {'soundMode': mode});
 
   Future<(List<InputSource>, String?)> getInputs() async {
     if (tvIp.isEmpty) return (const <InputSource>[], 'No TV IP configured');
@@ -1206,7 +1220,22 @@ class WebOsClient {
     return macs.isEmpty ? null : macs.join(', ');
   }
 
-  Future<void> sendWakeOnLan() => wol.sendWakeOnLan(tvMac, tvIp: tvIp);
+  Future<void> sendWakeOnLan() {
+    _dropTurnedOffSession();
+    return wol.sendWakeOnLan(tvMac, tvIp: tvIp);
+  }
+
+  // A TV that keeps its socket open in standby would answer the wake's first
+  // attempt on it and end the wake there; only a connection made after the wake
+  // shows that the TV is back.
+  void _dropTurnedOffSession() {
+    _turnedOff = null;
+    final session = _sharedCommandSession;
+    if (session == null || !session.power.isOff) return;
+    session.replacedAsStale = true;
+    _dropPointer();
+    session.close(why: 'waking the TV');
+  }
 
   Presence get presence => _presence;
 
@@ -1226,6 +1255,7 @@ class WebOsClient {
   /// is retried immediately. Returns a stop function.
   void Function() watchPower(void Function(Presence) listener) {
     _presence = const PresenceUnknown();
+    _presenceListener = listener;
     final cancelCompleter = Completer<void>();
 
     Future<void> raceCancel(Future<void> future) =>
@@ -1248,6 +1278,11 @@ class WebOsClient {
             await followPowerState(session, _powerStateUri,
                 publish: (p) => _publish(p, listener),
                 cancelled: cancelCompleter.future,
+                reportsPower: () =>
+                    session.ip == tvIp && PowerServiceMemory(prefs, TvStore.activeId(prefs)).seen,
+                onReported: () {
+                  if (session.ip == tvIp) PowerServiceMemory(prefs, TvStore.activeId(prefs)).note();
+                },
                 timing: powerTiming);
             if (cancelCompleter.isCompleted) break;
             final lifetime = DateTime.now().difference(since);
@@ -1292,6 +1327,7 @@ class WebOsClient {
 
     unawaited(loop());
     return () {
+      if (identical(_presenceListener, listener)) _presenceListener = null;
       if (!cancelCompleter.isCompleted) cancelCompleter.complete();
     };
   }

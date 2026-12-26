@@ -4,6 +4,7 @@ import 'dart:io';
 import '../core/prefs.dart';
 import '../core/test_log.dart';
 import 'resume_check.dart' show awaitReply;
+import 'power_watch.dart' show AssumedPower;
 import 'ssap_messages.dart';
 import 'ws_connect.dart';
 import 'wol.dart' show macList;
@@ -107,6 +108,9 @@ class CommandSession {
   /// Closed by a resume check that found it silent, so the power watcher
   /// reconnects without its standby pause.
   bool replacedAsStale = false;
+
+  /// Replaced for a session that follows our own turnOff.
+  AssumedPower power = AssumedPower();
 
   /// The TV answered the registration with an error (prompt denied or timed
   /// out), as opposed to the socket just dropping.

@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import '../net/picture_modes.dart';
+import '../net/power_watch.dart' show perTvPowerKeys;
 import 'layout_store.dart';
 import 'prefs.dart';
 
@@ -285,7 +286,7 @@ class TvStore {
     final rest = _read(prefs).where((tv) => tv.id != id).toList();
     _write(prefs, rest);
     prefs.remove('${_shortcuts}_$id');
-    for (final key in [...perTvPictureKeys, ...LayoutStore.perTvKeys]) {
+    for (final key in [...perTvPictureKeys, ...LayoutStore.perTvKeys, ...perTvPowerKeys]) {
       prefs.remove('${key}_$id');
     }
     if (prefs.getString(_active) == id) {

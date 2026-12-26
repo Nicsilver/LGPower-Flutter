@@ -13,6 +13,7 @@ import 'package:wakelock_plus_platform_interface/messages.g.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tv_store.dart';
 import 'package:lgpower/net/picture_modes.dart';
+import 'package:lgpower/net/power_watch.dart' show noSettingsMessage;
 import 'package:lgpower/net/tv_discovery.dart';
 import 'package:lgpower/net/tv_ip_heal.dart';
 import 'package:lgpower/net/webos_client.dart';
@@ -111,11 +112,12 @@ class FakeWebOsClient extends WebOsClient {
   }
 
   final List<int> setBrightnessCalls = [];
+  Result brightnessReply = const Success();
 
   @override
   Future<Result> setBrightness(int level) async {
     setBrightnessCalls.add(level);
-    return const Success();
+    return brightnessReply;
   }
 
   @override
@@ -869,6 +871,36 @@ void main() {
     await tester.pump();
     expect(dotColor(), const Color(0xFFFF9800));
   });
+  test('a brightness drag the TV refuses says so once, other failures never', () async {
+    final prefs = await _freshPrefs();
+    final client = FakeWebOsClient(prefs);
+    final controller = RemoteController(client: client, prefs: prefs);
+    addTearDown(controller.dispose);
+    final toasts = <String>[];
+    controller.toasts.listen((m) => toasts.add(m.text));
+    Future<void> drag() async {
+      for (final level in [40, 50, 60]) {
+        controller.brightnessDragMove(level);
+        await Future<void>.delayed(const Duration(milliseconds: 70));
+      }
+      controller.brightnessDragEnd(70);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
+
+    client.brightnessReply = const CmdError('401 insufficient permissions');
+    await drag();
+    expect(toasts, isEmpty);
+    client.brightnessReply = const CmdError(noSettingsMessage);
+    await drag();
+    expect(client.setBrightnessCalls.length, greaterThan(4));
+    expect(toasts, [noSettingsMessage]);
+    await drag();
+    expect(toasts, hasLength(2));
+    controller.brightnessTapUp();
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(toasts, hasLength(3));
+  });
+
   testWidgets('a failed Screen Off puts the button out and it takes another tap', (tester) async {
     final prefs = await _freshPrefs();
     final client = FakeWebOsClient(prefs);

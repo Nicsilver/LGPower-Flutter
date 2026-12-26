@@ -9,6 +9,7 @@ import '../../core/play_toggle.dart';
 import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
 import '../../core/tv_store.dart';
+import '../../net/power_watch.dart' show noSettingsMessage;
 import '../../net/tv_discovery.dart';
 import '../../net/tv_ip_heal.dart';
 import '../../net/webos_client.dart';
@@ -105,6 +106,8 @@ class RemoteController extends ChangeNotifier {
   int _brightnessDragLevel = -1;
   int _brightnessSentLevel = -1;
   bool _brightnessSending = false;
+  // A drag sends dozens of levels, so a TV that takes none says so once
+  bool _brightnessRefusalTold = false;
 
   final _toastController = StreamController<ToastMessage>.broadcast();
   Stream<ToastMessage> get toasts => _toastController.stream;
@@ -120,6 +123,10 @@ class RemoteController extends ChangeNotifier {
   static const wakeHintMaxS = 60;
 
   bool _disposed = false;
+
+  // Lit by a tap the TV has not confirmed; a report meanwhile outranks the
+  // call's own outcome
+  bool _screenOffTentative = false;
 
   // Several state changes land via unawaited network callbacks (refresh
   // timers, drag-loop ticks) that can still be in flight when the screen is
@@ -393,6 +400,7 @@ class RemoteController extends ChangeNotifier {
         status = isOn ? TvStatus.connected : TvStatus.disconnected;
         // "Screen Off" still counts as on; the button only lights up then.
         currentScreenOff = isOn && screenOff;
+        _screenOffTentative = false;
     }
     final nowConnected = tvConnected;
     // Idempotent: reuses the live pointer session, and reopens one that
@@ -587,12 +595,14 @@ class RemoteController extends ChangeNotifier {
     if (currentScreenOff) return;
     Haptics.light();
     currentScreenOff = true;
+    _screenOffTentative = true;
     _notify();
     final result = await client.turnOffScreen();
-    if (result is! Success) {
+    if (_screenOffTentative && result is! Success) {
       currentScreenOff = false;
       _notify();
     }
+    _screenOffTentative = false;
     _handleResult(result);
   }
 
@@ -742,20 +752,30 @@ class RemoteController extends ChangeNotifier {
     _notify();
   }
 
+  // Any other failure stays silent, since the next level usually gets through
+  Future<void> _sendBrightness(int level) async {
+    final result = await client.setBrightness(level);
+    if (_brightnessRefusalTold || result is! CmdError || result.message != noSettingsMessage) return;
+    _brightnessRefusalTold = true;
+    _handleResult(result);
+  }
+
   void brightnessTapUp() {
+    _brightnessRefusalTold = false;
     final next = ((currentBrightness ?? 50) + 5).clamp(0, 100);
     setBrightnessBar(next);
     unawaited(() async {
-      await client.setBrightness(next);
+      await _sendBrightness(next);
       _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
     }());
   }
 
   void brightnessTapDown() {
+    _brightnessRefusalTold = false;
     final next = ((currentBrightness ?? 50) - 5).clamp(0, 100);
     setBrightnessBar(next);
     unawaited(() async {
-      await client.setBrightness(next);
+      await _sendBrightness(next);
       _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
     }());
   }
@@ -766,6 +786,7 @@ class RemoteController extends ChangeNotifier {
     currentBrightness = level;
     _notify();
     _brightnessDragLevel = level;
+    if (_brightnessSendTimer == null) _brightnessRefusalTold = false;
     _brightnessSendTimer ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
       unawaited(_brightnessSendTick());
     });
@@ -777,18 +798,19 @@ class RemoteController extends ChangeNotifier {
     final level = _brightnessDragLevel;
     _brightnessSentLevel = level;
     try {
-      await client.setBrightness(level);
+      await _sendBrightness(level);
     } finally {
       _brightnessSending = false;
     }
   }
 
   void brightnessDragEnd(int level) {
+    if (_brightnessSendTimer == null) _brightnessRefusalTold = false;
     _brightnessSendTimer?.cancel();
     _brightnessSendTimer = null;
     setBrightnessBar(level);
     unawaited(() async {
-      await client.setBrightness(level);
+      await _sendBrightness(level);
       _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
     }());
   }
