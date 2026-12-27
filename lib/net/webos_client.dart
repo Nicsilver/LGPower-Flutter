@@ -699,12 +699,13 @@ class WebOsClient {
   // Some sets ignore setVolume (external speakers over ARC/optical, or a
   // burst of requests during a drag) while the volume keys still work, so
   // read the level back and step the rest of the way.
-  Future<void> settleVolume(int target) async {
+  Future<void> settleVolume(int target, bool Function() wanted) async {
     final actual = (await getVolume())?.volume;
     if (actual == null) return;
     final delta = target - actual;
     if (delta == 0 || delta.abs() > 40) return;
     for (var i = 0; i < delta.abs(); i++) {
+      if (!wanted()) return;
       await (delta > 0 ? volumeUp() : volumeDown());
       await Future<void>.delayed(const Duration(milliseconds: 60));
     }

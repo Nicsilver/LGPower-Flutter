@@ -233,6 +233,7 @@ void main() {
       async.elapse(const Duration(seconds: 6));
       expect(tv.setBrightnessCalls, [65]);
       remote.brightnessTapDown();
+      async.flushMicrotasks();
       expect(tv.setBrightnessCalls, [65, 50]);
     });
   });
