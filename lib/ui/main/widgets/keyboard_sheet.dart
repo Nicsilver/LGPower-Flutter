@@ -86,6 +86,9 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
       saveMode: (mode) => unawaited(KeyboardMode.save(_client.prefs, mode)),
       now: _now,
       later: (delay, action) => _timers.add(Timer(delay, action)),
+      backspaceGapMs: defaultTargetPlatform == TargetPlatform.iOS
+          ? EmptyBackspace.iosGapMs
+          : EmptyBackspace.repeatGapMs,
     );
     _input
       ..onTyped = _session.textChanged
@@ -158,7 +161,7 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
       return const TypeFailed('Typing stopped, you switched TV');
     }
     // In standby a TV can keep the socket open and answer every call with success
-    if (_client.presence.knownOff) return const TypeFailed('The TV is off');
+    if (await _client.confirmedOff()) return const TypeFailed('The TV is off');
     TypeResult result;
     try {
       result = switch (op) {
@@ -399,6 +402,8 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
                   decoration:
                       const BoxDecoration(color: Color(0xFF555555), shape: BoxShape.circle),
                   child: AppIcon(buttons == FieldButtons.search ? 'ic_search' : 'ic_send',
+                      // Without a new key the old icon stays up until the other has loaded
+                      key: ValueKey(buttons),
                       color: Colors.white),
                 ),
               ),

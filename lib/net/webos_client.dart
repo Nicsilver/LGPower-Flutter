@@ -135,6 +135,11 @@ class PresenceReported extends Presence {
   bool get knownOff => !isOn;
 }
 
+/// True only when a getPowerState answer names an off state.
+bool reportsOff(Map<String, dynamic>? payload) =>
+    payload != null &&
+    PresenceReported('${payload['state'] ?? ''}', payload['processing']?.toString()).knownOff;
+
 /// Stands in for the power state on a TV that has no way to report one.
 class PresenceAssumedOn extends PresenceReported {
   const PresenceAssumedOn() : super('Active', null);
@@ -1080,11 +1085,14 @@ class WebOsClient {
       if (stopped) return;
       // Past the first one, only the session something else keeps up: this never redials
       final session = _sharedCommandSession;
+      // The first answer says where the focus is, not that it moved, whatever it claims
+      var answered = false;
       final id = session != null && session.state == CmdState.ready && session.ip == tvIp
           ? session.subscribe('ssap://com.webos.service.ime/registerRemoteKeyboard', (payload) {
               if (payload == null) return;
               _noteKeyboardPayload(payload);
-              listener(parseKeyboardFocus(payload), keyboardFocusMoved(payload));
+              listener(parseKeyboardFocus(payload), answered && keyboardFocusMoved(payload));
+              answered = true;
             })
           : null;
       if (session == null || id == null) {
@@ -1300,6 +1308,17 @@ class WebOsClient {
   }
 
   Presence get presence => _presence;
+
+  /// True when the TV was last reported off and still says so itself. The
+  /// report alone can be out of date: a TV without a power service only counts
+  /// as off because of our own turnOff, and one just switched on may not have
+  /// told us yet.
+  Future<bool> confirmedOff() async {
+    if (!presence.knownOff) return false;
+    await _resumeGate.wait(_resumeGateMax);
+    final reply = await _commandSession().send(_powerStateUri, timeoutSecs: 3);
+    return reply is CmdReplyOk && reportsOff(reply.payload);
+  }
 
   /// The last unreachable report came from a socket that never opened, which
   /// a TV in standby does not do.

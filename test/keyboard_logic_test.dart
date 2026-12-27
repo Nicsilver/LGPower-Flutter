@@ -66,6 +66,26 @@ void main() {
     expect(TextDiff.between('a👨‍👩', 'a👨‍👩‍👧'), const TextEdit(0, '‍👧'));
   });
 
+  test('adding to or taking from a sent emoji leaves the same text on the TV', () {
+    const steps = [
+      'ab', 'ab👍', 'ab👍🏽', 'ab👍', 'ab👍🏿x', 'ab👍x', 'ab👨', 'ab👨\u200D', 'ab👨‍👩', 'ab👨‍👩‍👧', 'ab👨‍👩',
+      'ab👨🏻‍🤝‍👨🏿', 'ab👨🏻', 'ab❤', 'ab❤️', 'ab❤️‍🔥', 'ab❤', 'ab1', 'ab1️⃣', 'ab1', 'ab🇩', 'ab🇩🇰', 'ab🇩🇰🇸',
+      'ab🇩🇰', 'ab🇩🇪', 'abe', 'abe\u0301', 'abe', 'ab', //
+    ];
+    for (final old in steps) {
+      for (final now in steps) {
+        final edit = TextDiff.between(old, now);
+        var end = old.length;
+        for (var i = 0; i < edit.deletes; i++) {
+          expect(end, greaterThan(0), reason: '$old to $now');
+          end = TvBackspace.from(old, end);
+        }
+        expect(old.substring(0, end) + edit.insert, now, reason: '$old to $now');
+        expect(end, greaterThanOrEqualTo(2), reason: '$old to $now');
+      }
+    }
+  });
+
   test('a move is only what the TV calls one', () {
     expect(keyboardFocusMoved({'currentWidget': {'focus': true}, 'focusChanged': true}), isTrue);
     expect(keyboardFocusMoved({'currentWidget': {'focus': true}, 'focusChanged': false}), isFalse);
@@ -85,6 +105,15 @@ void main() {
     expect(const PresenceUnknown().knownOff, isFalse);
     expect(const PresenceUnreachable().knownOff, isFalse);
     expect(const PresenceNeedsPairing().knownOff, isFalse);
+  });
+
+  test('only an answer that names an off state confirms off', () {
+    expect(reportsOff({'returnValue': true, 'state': 'Active Standby'}), isTrue);
+    expect(reportsOff({'state': 'Active', 'processing': 'Request Power Off'}), isTrue);
+    expect(reportsOff({'state': 'Active'}), isFalse);
+    expect(reportsOff({'state': 'Screen Off'}), isFalse);
+    expect(reportsOff({'returnValue': true}), isFalse);
+    expect(reportsOff(null), isFalse);
   });
 
   test('composing Latin goes at once', () {

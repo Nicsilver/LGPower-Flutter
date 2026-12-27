@@ -47,7 +47,8 @@ class KeyboardSession {
     required this._saveMode,
     required this._now,
     required this._later,
-  }) {
+    int backspaceGapMs = EmptyBackspace.repeatGapMs,
+  }) : _backspace = EmptyBackspace(backspaceGapMs) {
     _queue = TypeQueue((op, done) {
       if (op is DeleteOp) _deleting = true;
       run(op, (result) {
@@ -71,7 +72,7 @@ class KeyboardSession {
   final int Function() _now;
   final void Function(Duration, void Function()) _later;
   late final TypeQueue _queue;
-  final _backspace = EmptyBackspace();
+  final EmptyBackspace _backspace;
 
   KeyboardMode _mode;
   bool _searchOnly;
@@ -249,12 +250,8 @@ class KeyboardSession {
     if (field.text.isNotEmpty) _show('');
   }
 
-  // Direct only skips the press that emptied the echo and a held key's repeats: a new press is
-  // meant for the TV right away
   void _phoneEmptied() {
-    if (_searchOnly) return;
-    _backspace.phoneEmptied(
-        _now(), direct ? EmptyBackspace.repeatGapMs : EmptyBackspace.afterEmptyMs);
+    if (!_searchOnly) _backspace.phoneEmptied(_now());
   }
 
   void refusalLifted() {

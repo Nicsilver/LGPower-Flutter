@@ -1,7 +1,5 @@
 // The keyboard sheet, driven the way the platforms drive it: whole editing
 // states in, key events, and the keyboard's action.
-import 'dart:ui' show KeyData, KeyEventType;
-
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -30,9 +28,9 @@ class _Tv extends WebOsClient {
   Future<void> Function()? onRefresh;
   void Function(KeyboardFocus, bool)? watcher;
   void focus(KeyboardFocus value, {bool moved = false}) => watcher!(value, moved);
-  Presence power = const PresenceUnknown();
+  bool off = false;
   @override
-  Presence get presence => power;
+  Future<bool> confirmedOff() async => off;
   int watching = 0;
   int? textLength;
 
@@ -324,6 +322,20 @@ void main() {
       expect(tv.calls.length, 4);
     });
 
+    testWidgets('on iOS a held Backspace needs a longer pause to go on', (tester) async {
+      final tv = await _open(tester, mode: 'direct');
+      await _type(tester, 'a');
+      await _backspace(tester);
+      for (final ms in [600, 100, 500]) {
+        await tester.pump(Duration(milliseconds: ms));
+        await _backspace(tester);
+      }
+      expect(tv.calls, ['text "a"', 'delete 1']);
+      await tester.pump(const Duration(milliseconds: 800));
+      await _backspace(tester);
+      expect(tv.calls.length, 3);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
+
     testWidgets('a DEL key on the empty field deletes once, on the TV only', (tester) async {
       final tv = await _open(tester, mode: 'direct');
       await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
@@ -341,24 +353,15 @@ void main() {
       Duration next(int ms) => stamp += Duration(
           microseconds: defaultTargetPlatform == TargetPlatform.android ? ms : ms * 1000);
       Future<void> del(int ms) async {
-        final data = KeyData(
-          timeStamp: next(ms),
-          type: KeyEventType.down,
-          physical: PhysicalKeyboardKey.backspace.usbHidUsage,
-          logical: LogicalKeyboardKey.backspace.keyId,
-          character: null,
-          synthesized: false,
-        );
-        final up = KeyData(
-          timeStamp: stamp,
-          type: KeyEventType.up,
-          physical: data.physical,
-          logical: data.logical,
-          character: null,
-          synthesized: false,
-        );
-        tester.binding.platformDispatcher.onKeyData!(data);
-        tester.binding.platformDispatcher.onKeyData!(up);
+        // Handed to the field itself: the test binding holds raw key data back
+        final node = FocusManager.instance.primaryFocus!;
+        node.onKeyEvent!(
+            node,
+            KeyDownEvent(
+              physicalKey: PhysicalKeyboardKey.backspace,
+              logicalKey: LogicalKeyboardKey.backspace,
+              timeStamp: next(ms),
+            ));
         await tester.pump();
       }
 
@@ -368,6 +371,9 @@ void main() {
       await del(50);
       await del(50);
       expect(tv.calls, ['text "a"', 'delete 1']);
+      await tester.pump(const Duration(seconds: 1));
+      await del(1000);
+      expect(tv.calls.length, 3);
     });
 
     testWidgets('Enter by key, and a newline from the keyboard', (tester) async {
@@ -584,7 +590,7 @@ void main() {
   group('the TV is off or gone', () {
     testWidgets('nothing is typed and the draft stays', (tester) async {
       final tv = await _open(tester);
-      tv.power = const PresenceReported('Active Standby', null);
+      tv.off = true;
       await _type(tester, 'draft');
       await _tap(tester, 'keyboard_send');
       expect(tv.calls, isEmpty);

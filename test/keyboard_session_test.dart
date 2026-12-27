@@ -31,7 +31,8 @@ class _Field implements KeyboardField {
 }
 
 class _Sheet {
-  _Sheet([KeyboardMode mode = KeyboardMode.send, bool searchOnly = false]) {
+  _Sheet([KeyboardMode mode = KeyboardMode.send, bool searchOnly = false,
+      int backspaceGapMs = EmptyBackspace.repeatGapMs]) {
     session = KeyboardSession(
       mode: mode,
       searchOnly: searchOnly,
@@ -43,6 +44,7 @@ class _Sheet {
       saveMode: saved.add,
       now: () => time,
       later: (delay, action) => _timers.add((time + delay.inMilliseconds, action)),
+      backspaceGapMs: backspaceGapMs,
     );
   }
 
@@ -130,6 +132,36 @@ void main() {
     s.session.emptyBackspace(BackspaceSource.key);
     s.drain();
     expect(s.tv('movie'), 'movi');
+  });
+
+  test('Direct: a hold that empties the echo at once waits out the delay before its repeats', () {
+    final s = _Sheet(KeyboardMode.direct);
+    s.type('a');
+    s.type('');
+    for (final gap in [400, 50, 50, 50]) {
+      s.time += gap;
+      s.session.emptyBackspace(BackspaceSource.ime);
+    }
+    s.drain();
+    expect(s.tv('movie'), 'movie');
+  });
+
+  test('on iOS a held Backspace stays off the TV through its slow starts and word deletes', () {
+    for (final mode in KeyboardMode.values) {
+      final s = _Sheet(mode, false, EmptyBackspace.iosGapMs);
+      s.type('a');
+      s.type('');
+      for (final gap in [600, 100, 100, 400, 600]) {
+        s.time += gap;
+        s.session.emptyBackspace(BackspaceSource.ime);
+      }
+      s.drain();
+      expect(s.tv('movie'), 'movie');
+      s.time += 800;
+      s.session.emptyBackspace(BackspaceSource.ime);
+      s.drain();
+      expect(s.tv('movie'), 'movi');
+    }
   });
 
   test('repeats that arrive late still count as held', () {

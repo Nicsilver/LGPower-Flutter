@@ -198,11 +198,19 @@ enum BackspaceSource { ime, key }
 /// Backspace that just cleared the phone's text must not run on into what was on
 /// the TV before.
 class EmptyBackspace {
+  EmptyBackspace([this._gapMs = repeatGapMs]);
+
+  final int _gapMs;
+
   static const samePressMs = 50;
   // Longer than the delay before a held key starts to repeat
   static const afterEmptyMs = 500;
   // Longer than the gap between two repeats
   static const repeatGapMs = 200;
+  // iOS gives no time or repeat flag for a soft key, waits about half a second before the first
+  // repeat, and later slows down to delete word by word. Apple publishes none of these numbers, so
+  // this errs towards losing a quick new press over deleting text that was on the TV before
+  static const iosGapMs = 800;
   static const _never = -(1 << 52);
 
   int _ignoreUntil = _never;
@@ -210,7 +218,8 @@ class EmptyBackspace {
   int _countedAt = _never;
   BackspaceSource? _countedFrom;
 
-  void phoneEmptied(int now, [int ignoreMs = afterEmptyMs]) => _ignoreUntil = now + ignoreMs;
+  void phoneEmptied(int now, [int ignoreMs = afterEmptyMs]) =>
+      _ignoreUntil = now + max(ignoreMs, _gapMs);
 
   void reset() {
     _ignoreUntil = _never;
@@ -220,7 +229,7 @@ class EmptyBackspace {
   /// True when this press should delete on the TV.
   bool press(BackspaceSource source, int now) {
     if (source != _countedFrom && now - _countedAt < samePressMs) return false;
-    if (now < _ignoreUntil || now - _swallowedAt < repeatGapMs) {
+    if (now < _ignoreUntil || now - _swallowedAt < _gapMs) {
       _swallowedAt = now;
       return false;
     }

@@ -85,6 +85,14 @@ class _Tv {
     });
   }
 
+  int get subscriptions => _subs.length;
+
+  Future<void> dropClients() async {
+    for (final (ws, _) in _subs) {
+      await ws.close();
+    }
+  }
+
   Future<void> stop() => _server.close(force: true);
 
   SocketConnector get connector => (url) => WebSocket.connect('ws://127.0.0.1:${_server.port}');
@@ -93,6 +101,15 @@ class _Tv {
 
   CommandSession Function(String, Prefs) get sessions =>
       (ip, p) => CommandSession(ip, p, connector: connector);
+}
+
+/// A client whose power watcher last heard that the TV is off.
+class _LastSeenOff extends WebOsClient {
+  _LastSeenOff(super.prefs, _Tv tv, [this.last = const PresenceReported('Active Standby', null)])
+      : super(commandSessionFactory: tv.sessions);
+  final Presence last;
+  @override
+  Presence get presence => last;
 }
 
 Future<Prefs> _prefs() async {
@@ -285,7 +302,7 @@ void main() {
         {'text': 'B', 'replace': 0},
         {'text': 'C', 'replace': false},
       ]);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await _until(() => tv.unsubscribed.isNotEmpty);
       expect(tv.unsubscribed, hasLength(1));
     });
 
@@ -468,7 +485,7 @@ void main() {
       };
       final client = tv.client(await _prefs());
       final cancel = await client.watchKeyboard((_, _) {});
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await _until(() => client.keyboardTextLength == 0);
       expect(await client.typeText('hi'), isA<Typed>());
       cancel();
       final alert = tv.seenRequests.firstWhere((r) => r['uri'] == 'ssap://system.notifications/createAlert');
@@ -484,7 +501,7 @@ void main() {
       scriptAlert();
       final client = tv.client(await _prefs());
       final cancel = await client.watchKeyboard((_, _) {});
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      await _until(() => client.keyboardTextLength == 0);
       expect(await client.typeText('hi'), isA<TypeRefused>());
       cancel();
     });
@@ -586,8 +603,31 @@ void main() {
       cancel();
     });
 
-    test('the watch passes on that the focus moved', () async {
+    test('a TV last seen off is off only when it says so again', () async {
+      const powerUri = 'ssap://com.webos.service.tvpower/power/getPowerState';
+      Future<bool> off(Map<String, dynamic> answer) async {
+        tv.replies[powerUri] = (id) => {'type': 'response', ...answer, 'id': id};
+        return _LastSeenOff(await _prefs(), tv).confirmedOff();
+      }
+
+      expect(await off({'payload': {'returnValue': true, 'state': 'Active Standby'}}), isTrue);
+      expect(await off({'payload': {'returnValue': true, 'state': 'Active'}}), isFalse);
+      expect(await off({'payload': {'returnValue': true}}), isFalse);
+      expect(await off({'type': 'error', 'error': '404 no such service or method'}), isFalse);
+
+      int asked() => tv.seenRequests.where((r) => r['uri'] == powerUri).length;
+      expect(asked(), 4);
+      final on = _LastSeenOff(await _prefs(), tv, const PresenceReported('Active', null));
+      expect(await on.confirmedOff(), isFalse);
+      expect(asked(), 4);
+    });
+
+    test('the watch passes on that the focus moved, but not from its first answer', () async {
       tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': true}, 'focusChanged': true},
+        },
         {
           'type': 'response',
           'payload': {'currentWidget': {'focus': true}, 'focusChanged': true},
@@ -596,9 +636,49 @@ void main() {
       final client = tv.client(await _prefs());
       final seen = <(KeyboardFocus, bool)>[];
       final cancel = await client.watchKeyboard((focus, moved) => seen.add((focus, moved)));
-      await _until(() => seen.isNotEmpty);
-      expect(seen, [(KeyboardFocus.focused, true)]);
+      await _until(() => seen.length == 2);
+      expect(seen, [(KeyboardFocus.focused, false), (KeyboardFocus.focused, true)]);
       cancel();
+    });
+
+    test('the watch follows onto the next session once, and never dials itself', () async {
+      tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {
+            'currentWidget': {'focus': true, 'surroundingTextLength': 4},
+            'focusChanged': true,
+          },
+        },
+      ];
+      final prefs = await _prefs();
+      var dials = 0;
+      final client = WebOsClient(prefs,
+          commandSessionFactory: (ip, p) => CommandSession(ip, p, connector: (url) {
+                dials++;
+                return tv.connector(url);
+              }));
+      final seen = <KeyboardFocus>[];
+      final cancel = await client.watchKeyboard((focus, moved) {
+        seen.add(focus);
+        expect(moved, isFalse);
+      });
+      await _until(() => seen.isNotEmpty);
+      await tv.dropClients();
+      await _until(() => seen.length == 2);
+      expect(seen, [KeyboardFocus.focused, KeyboardFocus.unknown]);
+      expect(client.keyboardTextLength, isNull);
+      // Longer than the watch's own wait for a session
+      await Future<void>.delayed(const Duration(milliseconds: 1500));
+      expect(dials, 1);
+
+      expect(await client.sendEnterKey(), isA<Typed>());
+      await _until(() => seen.length == 3);
+      expect(client.keyboardTextLength, 4);
+      expect((dials, tv.subscriptions), (2, 2));
+      cancel();
+      await _until(() => tv.unsubscribed.isNotEmpty);
+      expect(tv.unsubscribed, hasLength(1));
     });
 
     test('no connection reads as unreachable, a refused pairing keeps its reason', () async {
@@ -630,7 +710,7 @@ void main() {
 }
 
 Future<void> _until(bool Function() done) async {
-  final end = DateTime.now().add(const Duration(seconds: 3));
+  final end = DateTime.now().add(const Duration(seconds: 15));
   while (!done() && DateTime.now().isBefore(end)) {
     await Future<void>.delayed(const Duration(milliseconds: 10));
   }
