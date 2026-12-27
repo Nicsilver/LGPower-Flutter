@@ -36,6 +36,11 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(66, '1.45.0', '2026-12-27', [
+      'New keyboard with two modes. Direct sends every letter to the TV as you type. Type and send works as before, and now stays open after sending',
+      "Backspace and Enter from the phone now work on the TV. Hold the Backspace button to clear the TV's text field",
+      "The keyboard says when the TV is off or can't be reached, and keeps your text",
+    ]),
     Release(65, '1.44.2', '2026-12-26', [
       'Old LG TVs (2014, webOS 1.x): Power now turns the TV off, and the status dot, volume level and app shortcuts work',
       'Screen Off no longer stays lit when the TV refuses it',
