@@ -88,6 +88,24 @@ class FakeWebOsClient extends WebOsClient {
     return () => mediaStops++;
   }
 
+  /// One per level watch started, stopped ones included.
+  final volumeListeners = <void Function(VolumeState)>[];
+  final brightnessListeners = <void Function(int)>[];
+  int volumeStops = 0;
+  int brightnessStops = 0;
+
+  @override
+  void Function() watchVolume(void Function(VolumeState) listener) {
+    volumeListeners.add(listener);
+    return () => volumeStops++;
+  }
+
+  @override
+  void Function() watchBrightness(void Function(int) listener) {
+    brightnessListeners.add(listener);
+    return () => brightnessStops++;
+  }
+
   @override
   void resetConnection() => resets++;
 

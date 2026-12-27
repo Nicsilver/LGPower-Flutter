@@ -28,6 +28,8 @@ import 'ws_connect.dart';
 const String _powerStateUri =
     'ssap://com.webos.service.tvpower/power/getPowerState';
 const _foregroundMediaUri = 'ssap://com.webos.media/getForegroundAppInfo';
+const _volumeUri = 'ssap://audio/getVolume';
+const _settingsUri = 'ssap://settings/getSystemSettings';
 const _foregroundAppUri = 'ssap://com.webos.applicationManager/getForegroundAppInfo';
 
 /// Outcome of a fire-and-forget SSAP command. Named `CmdError` rather than
@@ -655,7 +657,7 @@ class WebOsClient {
 
   Future<VolumeState?> getVolume() async {
     if (tvIp.isEmpty) return null;
-    final reply = await _commandSession().send('ssap://audio/getVolume');
+    final reply = await _commandSession().send(_volumeUri);
     if (reply is! CmdReplyOk) return null;
     return _parseVolume(reply.payload);
   }
@@ -707,19 +709,21 @@ class WebOsClient {
     }
   }
 
-  Future<int?> getBrightness() async {
-    if (tvIp.isEmpty) return null;
-    final reply = await _commandSession().send(
-      'ssap://settings/getSystemSettings',
-      payload: {
-        'category': 'picture',
-        'keys': ['backlight'],
-      },
-    );
-    if (reply is! CmdReplyOk) return null;
-    final settings = reply.payload['settings'] as Map<String, dynamic>?;
+  static const _backlightQuery = {
+    'category': 'picture',
+    'keys': ['backlight'],
+  };
+
+  int? _parseBacklight(Map<String, dynamic> payload) {
+    final settings = payload['settings'] as Map<String, dynamic>?;
     final raw = settings?['backlight'];
     return raw == null ? null : int.tryParse('$raw');
+  }
+
+  Future<int?> getBrightness() async {
+    if (tvIp.isEmpty) return null;
+    final reply = await _commandSession().send(_settingsUri, payload: _backlightQuery);
+    return reply is CmdReplyOk ? _parseBacklight(reply.payload) : null;
   }
 
   // WRITE_SETTINGS isn't granted to the flat (unsigned) manifest, so writes
@@ -1119,6 +1123,22 @@ class WebOsClient {
     };
   }
 
+  /// Passes volume and mute to [listener] whenever the TV pushes them. A TV
+  /// that refuses the subscription never calls it. Returns a stop function that
+  /// unsubscribes.
+  void Function() watchVolume(void Function(VolumeState) listener) =>
+      _watchReport(_volumeUri, (payload) {
+        final volume = payload == null ? null : _parseVolume(payload);
+        if (volume != null) listener(volume);
+      });
+
+  /// As [watchVolume], for the backlight level.
+  void Function() watchBrightness(void Function(int) listener) =>
+      _watchReport(_settingsUri, (payload) {
+        final level = payload == null ? null : _parseBacklight(payload);
+        if (level != null) listener(level);
+      }, query: _backlightQuery);
+
   /// Passes every getForegroundAppInfo answer to [listener], null when the TV
   /// rejects the call or the session ends. Returns a stop function that
   /// unsubscribes.
@@ -1130,7 +1150,8 @@ class WebOsClient {
   void Function() watchForegroundApp(void Function(Map<String, dynamic>?) listener) =>
       _watchReport(_foregroundAppUri, listener);
 
-  void Function() _watchReport(String uri, void Function(Map<String, dynamic>?) listener) {
+  void Function() _watchReport(String uri, void Function(Map<String, dynamic>?) listener,
+      {Map<String, dynamic> query = const {}}) {
     var stopped = false;
     Timer? retry;
     void Function()? unsubscribe;
@@ -1139,7 +1160,7 @@ class WebOsClient {
       // Rides the power watcher's session, so this never connects on its own
       final session = _sharedCommandSession;
       final id = session != null && session.state == CmdState.ready && session.ip == tvIp
-          ? session.subscribe(uri, listener)
+          ? session.subscribe(uri, listener, payload: query)
           : null;
       if (session == null || id == null) {
         // Short: a press right after opening the app should already have the state

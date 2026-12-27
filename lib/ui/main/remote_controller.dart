@@ -13,6 +13,7 @@ import '../../net/power_watch.dart' show noSettingsMessage;
 import '../../net/tv_discovery.dart';
 import '../../net/tv_ip_heal.dart';
 import '../../net/webos_client.dart';
+import 'level_sync.dart';
 
 /// Connection/power status shown by the header dot (spec §4).
 enum TvStatus { checking, connected, searching, pairing, disconnected }
@@ -38,7 +39,23 @@ class RemoteController extends ChangeNotifier {
     required this.prefs,
     TvIpHeal? heal,
     this.discover = discoverTvs,
-  }) : _heal = heal ?? TvIpHeal(prefs);
+    Duration Function()? clock,
+  }) : _heal = heal ?? TvIpHeal(prefs),
+       _clock = clock ?? _stopwatch();
+
+  static Duration Function() _stopwatch() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
+
+  final Duration Function() _clock;
+  late final _volumeSync = LevelSync(_clock);
+  late final _brightnessSync = LevelSync(_clock);
+  void Function()? _stopLevelWatch;
+  int _levelWatchGen = 0;
+  Timer? _volumeEchoTimer;
+  Timer? _brightnessEchoTimer;
+  final _modeChangeTimers = <Timer>[];
 
   /// Injectable for tests; the real search opens sockets.
   final Future<List<String>> Function() discover;
@@ -179,6 +196,7 @@ class RemoteController extends ChangeNotifier {
     _stopWatching?.call();
     _stopWatching = null;
     _stopPlayStateWatch();
+    _endLevelWatch();
     _stopLevelsPoll();
   }
 
@@ -203,6 +221,9 @@ class RemoteController extends ChangeNotifier {
     currentBrightness = null;
     currentScreenOff = false;
     status = TvStatus.checking;
+    // Answers still on their way are the old TV's
+    _volumeSync.outdate();
+    _brightnessSync.outdate();
     await onResume();
   }
 
@@ -251,6 +272,7 @@ class RemoteController extends ChangeNotifier {
     // session has.
     client.warmPointer();
     _startPlayStateWatch();
+    _startLevelWatch();
     _stopWatching = client.watchPower((p) {
       _applyPresence(p);
       _heal.onPresence(p, neverOpened: client.unreachableNeverOpened, onMoved: () {
@@ -386,6 +408,66 @@ class RemoteController extends ChangeNotifier {
     }
   }
 
+  // What the TV's own remote does, or a picture mode it picks by itself, reaches
+  // the sliders this way
+  void _startLevelWatch() {
+    _endLevelWatch();
+    final watch = ++_levelWatchGen;
+    final volume = client.watchVolume((v) {
+      if (watch != _levelWatchGen) return;
+      final wait = _volumeSync.pushWait();
+      if (wait == null) return;
+      _volumeEchoTimer?.cancel();
+      if (wait == Duration.zero) {
+        setVolumeState(v.volume, v.muted);
+      } else {
+        _volumeEchoTimer = Timer(wait, () => unawaited(_readVolume()));
+      }
+    });
+    final brightness = rightPill == RightPill.channel
+        ? null
+        : client.watchBrightness((level) {
+            if (watch != _levelWatchGen) return;
+            final wait = _brightnessSync.pushWait();
+            if (wait == null) return;
+            _brightnessEchoTimer?.cancel();
+            if (wait == Duration.zero) {
+              setBrightnessBar(level);
+            } else {
+              _brightnessEchoTimer = Timer(wait, () => unawaited(_readBrightness()));
+            }
+          });
+    _stopLevelWatch = () {
+      volume();
+      brightness?.call();
+    };
+  }
+
+  void _endLevelWatch() {
+    _stopLevelWatch?.call();
+    _stopLevelWatch = null;
+    _levelWatchGen++;
+    _volumeEchoTimer?.cancel();
+    _brightnessEchoTimer?.cancel();
+    _cancelModeChangeReads();
+  }
+
+  Future<void> _readVolume() async {
+    final asked = _volumeSync.asking();
+    final v = await client.getVolume();
+    if (v != null && !_disposed && _volumeSync.accepts(asked)) setVolumeState(v.volume, v.muted);
+  }
+
+  Future<void> _readBrightness() async {
+    final asked = _brightnessSync.asking();
+    final level = await client.getBrightness();
+    if (level != null) _showTvBrightness(level, asked);
+  }
+
+  void _showTvBrightness(int level, int asked) {
+    if (!_disposed && _brightnessSync.accepts(asked)) setBrightnessBar(level);
+  }
+
   void _applyPresence(Presence p) {
     if (!_watching) return; // drop callbacks that arrive after onPause
     final wasConnected = tvConnected;
@@ -407,8 +489,9 @@ class RemoteController extends ChangeNotifier {
     // dropped while the TV was off, so the first d-pad press or touch finds
     // it ready.
     if (nowConnected) client.warmPointer();
+    // Not only on a change of status: the status outlives a pause, the poll does not
+    if (nowConnected) _startLevelsPoll();
     if (nowConnected && !wasConnected) {
-      _startLevelsPoll();
       // Refreshes the cached input list so the after-wake picker has it with
       // the TV off
       unawaited(client.getInputs());
@@ -437,10 +520,14 @@ class RemoteController extends ChangeNotifier {
       _levelsPollActive = false;
       return;
     }
+    final askedBrightness = _brightnessSync.asking();
+    final askedVolume = _volumeSync.asking();
     final state = await client.getTvState();
     if (state != null) {
-      if (state.brightness != null) setBrightnessBar(state.brightness!);
-      if (state.volume != null) setVolumeState(state.volume!, state.muted);
+      if (state.brightness != null) _showTvBrightness(state.brightness!, askedBrightness);
+      if (state.volume != null && _volumeSync.accepts(askedVolume)) {
+        setVolumeState(state.volume!, state.muted);
+      }
     }
     if (!_levelsPollActive) return;
     // A plain `Future.delayed` here can't be interrupted -- onPause()/dispose()
@@ -581,7 +668,10 @@ class RemoteController extends ChangeNotifier {
   Future<void> toggleMute() async {
     Haptics.light();
     setVolumeState(currentVolume ?? 0, !currentMuted);
+    _volumeSync.writeStarted();
     final result = await client.pressKey('MUTE');
+    _volumeSync.writeDone();
+    _volumeSync.echoing(LevelSync.muteEcho);
     _handleResult(result);
     _scheduleVolumeRefresh(const Duration(milliseconds: 1500));
   }
@@ -617,21 +707,27 @@ class RemoteController extends ChangeNotifier {
   /// own tap-up/down these go through [sendCommand] so a failure toasts.
   Future<void> hardwareVolumeUp() async {
     setVolumeState(((currentVolume ?? 0) + 1).clamp(0, 100), currentMuted);
+    _volumeSync.writeStarted();
     await sendCommand(() => client.pressKey('VOLUMEUP'));
+    _volumeSync.writeDone();
     _scheduleVolumeRefresh(const Duration(milliseconds: 200));
   }
 
   Future<void> hardwareVolumeDown() async {
     setVolumeState(((currentVolume ?? 0) - 1).clamp(0, 100), currentMuted);
+    _volumeSync.writeStarted();
     await sendCommand(() => client.pressKey('VOLUMEDOWN'));
+    _volumeSync.writeDone();
     _scheduleVolumeRefresh(const Duration(milliseconds: 200));
   }
 
   void volumeTapUp() {
     final next = ((currentVolume ?? 0) + 1).clamp(0, 100);
     setVolumeState(next, currentMuted);
+    _volumeSync.writeStarted();
     unawaited(() async {
       await client.pressKey('VOLUMEUP');
+      _volumeSync.writeDone();
       _scheduleVolumeRefresh(const Duration(milliseconds: 200));
     }());
   }
@@ -639,8 +735,10 @@ class RemoteController extends ChangeNotifier {
   void volumeTapDown() {
     final next = ((currentVolume ?? 0) - 1).clamp(0, 100);
     setVolumeState(next, currentMuted);
+    _volumeSync.writeStarted();
     unawaited(() async {
       await client.pressKey('VOLUMEDOWN');
+      _volumeSync.writeDone();
       _scheduleVolumeRefresh(const Duration(milliseconds: 200));
     }());
   }
@@ -650,6 +748,7 @@ class RemoteController extends ChangeNotifier {
     // bar/label read straight off currentVolume, so without this the UI sat
     // frozen until the drag ended even though the TV was already being sent
     // intermediate levels.
+    _volumeSync.dragging();
     if (!_volumeDragging) {
       _volumeDragging = true;
       if (_volumeSendTimer == null) {
@@ -664,6 +763,9 @@ class RemoteController extends ChangeNotifier {
   }
 
   void _startVolumeSendLoop() {
+    // Stepping counts as one write until it has caught up, since each step's
+    // report is behind the slider
+    if (_volumeSendTimer == null && _volumeStepping) _volumeSync.writeStarted();
     _volumeSendTimer ??= Timer.periodic(
         Duration(milliseconds: _volumeStepping ? 80 : 50), (_) {
       unawaited(_volumeSendTick());
@@ -675,6 +777,7 @@ class RemoteController extends ChangeNotifier {
         _volumeDragLevel == _volumeSentLevel && !_volumeSending) {
       _volumeSendTimer?.cancel();
       _volumeSendTimer = null;
+      _volumeSync.writeDone();
       _scheduleVolumeRefresh(const Duration(milliseconds: 200));
       return;
     }
@@ -697,6 +800,7 @@ class RemoteController extends ChangeNotifier {
 
   void volumeDragEnd(int level) {
     _volumeDragging = false;
+    _volumeSync.released();
     setVolumeState(level, currentMuted);
     if (_volumeStepping) {
       _volumeDragLevel = level;
@@ -705,6 +809,7 @@ class RemoteController extends ChangeNotifier {
     }
     _volumeSendTimer?.cancel();
     _volumeSendTimer = null;
+    _volumeSync.writeStarted();
     unawaited(() async {
       // A send from the drag loop may still be in flight; if it lands after
       // this one the TV ends up at the older level, so wait it out first.
@@ -714,6 +819,7 @@ class RemoteController extends ChangeNotifier {
       }
       await client.setVolume(level);
       await client.settleVolume(level);
+      _volumeSync.writeDone();
       _scheduleVolumeRefresh(const Duration(milliseconds: 200));
     }());
   }
@@ -722,6 +828,8 @@ class RemoteController extends ChangeNotifier {
   /// have been switched meanwhile.
   void volumeDragDropped() {
     _volumeDragging = false;
+    _volumeSync.released();
+    if (_volumeStepping && _volumeSendTimer != null) _volumeSync.writeDone();
     _volumeSendTimer?.cancel();
     _volumeSendTimer = null;
     _scheduleVolumeRefresh(const Duration(milliseconds: 200));
@@ -729,12 +837,8 @@ class RemoteController extends ChangeNotifier {
 
   void _scheduleVolumeRefresh(Duration delay) {
     _volumeRefreshTimer?.cancel();
-    _volumeRefreshTimer = Timer(delay, () {
-      unawaited(() async {
-        final v = await client.getVolume();
-        if (v != null) setVolumeState(v.volume, v.muted);
-      }());
-    });
+    if (_disposed) return;
+    _volumeRefreshTimer = Timer(delay, () => unawaited(_readVolume()));
   }
 
   // ---------------------------------------------------------------------
@@ -755,24 +859,52 @@ class RemoteController extends ChangeNotifier {
     _handleResult(result);
   }
 
+  Future<void> _writeBrightness(int level) async {
+    _brightnessSync.writeStarted();
+    await _sendBrightness(level);
+    _brightnessSync.writeDone();
+    _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
+  }
+
+  /// Each picture mode has a brightness of its own, so the level is read again
+  /// after a switch.
+  Future<void> setPictureMode(String mode) async {
+    _brightnessSync.outdate();
+    _cancelModeChangeReads();
+    final watch = _levelWatchGen;
+    var switched = false;
+    await sendCommand(() async {
+      final result = await client.setPictureMode(mode);
+      switched = result is Success;
+      return result;
+    });
+    // Paused or restarted meanwhile: the next watch reads the level itself
+    if (!switched || _disposed || watch != _levelWatchGen) return;
+    _cancelModeChangeReads();
+    for (final after in LevelSync.modeChangeReads) {
+      _modeChangeTimers.add(Timer(after, () => unawaited(_readBrightness())));
+    }
+  }
+
+  void _cancelModeChangeReads() {
+    for (final timer in _modeChangeTimers) {
+      timer.cancel();
+    }
+    _modeChangeTimers.clear();
+  }
+
   void brightnessTapUp() {
     _brightnessRefusalTold = false;
     final next = ((currentBrightness ?? 50) + 5).clamp(0, 100);
     setBrightnessBar(next);
-    unawaited(() async {
-      await _sendBrightness(next);
-      _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
-    }());
+    unawaited(_writeBrightness(next));
   }
 
   void brightnessTapDown() {
     _brightnessRefusalTold = false;
     final next = ((currentBrightness ?? 50) - 5).clamp(0, 100);
     setBrightnessBar(next);
-    unawaited(() async {
-      await _sendBrightness(next);
-      _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
-    }());
+    unawaited(_writeBrightness(next));
   }
 
   void brightnessDragMove(int level) {
@@ -780,6 +912,7 @@ class RemoteController extends ChangeNotifier {
     // visual needs its own update independent of the 50ms network tick.
     currentBrightness = level;
     _notify();
+    _brightnessSync.dragging();
     _brightnessDragLevel = level;
     if (_brightnessSendTimer == null) _brightnessRefusalTold = false;
     _brightnessSendTimer ??= Timer.periodic(const Duration(milliseconds: 50), (_) {
@@ -792,10 +925,12 @@ class RemoteController extends ChangeNotifier {
     _brightnessSending = true;
     final level = _brightnessDragLevel;
     _brightnessSentLevel = level;
+    _brightnessSync.writeStarted();
     try {
       await _sendBrightness(level);
     } finally {
       _brightnessSending = false;
+      _brightnessSync.writeDone();
     }
   }
 
@@ -804,20 +939,14 @@ class RemoteController extends ChangeNotifier {
     _brightnessSendTimer?.cancel();
     _brightnessSendTimer = null;
     setBrightnessBar(level);
-    unawaited(() async {
-      await _sendBrightness(level);
-      _scheduleBrightnessRefresh(const Duration(milliseconds: 200));
-    }());
+    _brightnessSync.released();
+    unawaited(_writeBrightness(level));
   }
 
   void _scheduleBrightnessRefresh(Duration delay) {
     _brightnessRefreshTimer?.cancel();
-    _brightnessRefreshTimer = Timer(delay, () {
-      unawaited(() async {
-        final b = await client.getBrightness();
-        if (b != null) setBrightnessBar(b);
-      }());
-    });
+    if (_disposed) return;
+    _brightnessRefreshTimer = Timer(delay, () => unawaited(_readBrightness()));
   }
 
   // ---------------------------------------------------------------------

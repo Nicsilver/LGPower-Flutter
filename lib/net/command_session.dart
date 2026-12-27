@@ -415,6 +415,7 @@ class CommandSession {
     String uri,
     void Function(Map<String, dynamic>?) listener, {
     void Function(Map<String, dynamic> frame)? onFrame,
+    Map<String, dynamic> payload = const {},
   }) {
     if (_state != CmdState.ready || _ws == null) return null;
     final id = _idSeq.nextSubscriptionId();
@@ -425,7 +426,7 @@ class CommandSession {
         'id': id,
         'type': 'subscribe',
         'uri': uri,
-        'payload': {},
+        'payload': payload,
       }));
     } catch (_) {
       _subscriptions.remove(id);

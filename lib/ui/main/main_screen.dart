@@ -524,9 +524,7 @@ class _MainScreenState extends State<MainScreen>
         for (final mode in modes)
           (mode.$1, mode.$2, mode.$1 == current),
       ],
-      onSelect: (id) => unawaited(
-        _controller.sendCommand(() => _controller.client.setPictureMode(id)),
-      ),
+      onSelect: (id) => unawaited(_controller.setPictureMode(id)),
     );
   }
 

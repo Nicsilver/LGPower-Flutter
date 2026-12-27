@@ -80,6 +80,7 @@ class _LevelPillState extends State<LevelPill> {
   Timer? _initialDelay;
   Timer? _repeat;
   bool _repeatIsUp = false;
+  int? _dragLevel;
 
   int _levelFromY(double y) => levelAt(y, widget.height, vertical: true);
 
@@ -140,6 +141,7 @@ class _LevelPillState extends State<LevelPill> {
     }
     if (_gesture.dragging) {
       final level = _levelFromY(y);
+      _dragLevel = level;
       widget.onDragMove?.call(level);
       _gesture.tick(level);
     }
@@ -165,6 +167,7 @@ class _LevelPillState extends State<LevelPill> {
       }
     }
     _gesture.dragging = false;
+    _dragLevel = null;
   }
 
   void _onCancel(PointerCancelEvent event) {
@@ -175,6 +178,10 @@ class _LevelPillState extends State<LevelPill> {
       _showBottom = false;
     });
     _gesture.dragging = false;
+    // A drag the system takes away still ends, or its send loop and hold on the level stay
+    final draggedTo = _dragLevel;
+    _dragLevel = null;
+    if (draggedTo != null) widget.onDragEnd?.call(draggedTo);
   }
 
   @override
