@@ -36,6 +36,12 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(67, '1.45.1', '2026-12-27', [
+      'Volume and brightness now follow the TV, also when you use its own remote or change the picture mode',
+      'Dragging a slider always ends on the level you let go at',
+      'New in the Input menu: TV, for antenna and cable channels',
+      'A quick double tap in a list no longer closes the remote',
+    ]),
     Release(66, '1.45.0', '2026-12-27', [
       'New keyboard with two modes. Direct sends every letter to the TV as you type. Type and send works as before, and now stays open after sending',
       "Backspace and Enter from the phone now work on the TV. Hold the Backspace button to clear the TV's text field",
