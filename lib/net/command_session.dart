@@ -31,9 +31,12 @@ class CmdReplyNeedsPairing extends CmdReply {
 }
 
 class CmdReplyErr extends CmdReply {
-  const CmdReplyErr(this.message, {this.raw});
+  const CmdReplyErr(this.message, {this.raw, this.unreachable = false});
   final String message;
   final Map<String, dynamic>? raw;
+
+  /// No answer from the TV; [message] is then a raw connection error.
+  final bool unreachable;
 }
 
 const String _getInfoUri = 'ssap://com.webos.service.connectionmanager/getinfo';
@@ -161,7 +164,8 @@ class CommandSession {
     } catch (e) {
       deadReason = e.toString();
       TestLog.sock('cmd', sid, 'fail', reason: deadReason);
-      _die(CmdReplyErr(deadReason ?? 'Connection failed'), 'connect threw ${_describe(e)}');
+      _die(CmdReplyErr(deadReason ?? 'Connection failed', unreachable: true),
+          'connect threw ${_describe(e)}');
     }
   }
 
@@ -175,7 +179,7 @@ class CommandSession {
     // instead of a bare "Connection closed".
     final reason = _ws?.closeReason;
     deadReason = (reason == null || reason.isEmpty) ? null : reason;
-    _die(const CmdReplyErr('Connection closed'),
+    _die(const CmdReplyErr('Connection closed', unreachable: true),
         'peer closed code=${_ws?.closeCode} reason=${scrubAddresses(deadReason)}');
   }
 
@@ -183,7 +187,8 @@ class CommandSession {
     TestLog.sock('cmd', sid, 'fail', reason: error.toString());
     if (_state == CmdState.dead) return;
     deadReason = error.toString();
-    _die(CmdReplyErr(deadReason ?? 'Connection failed'), 'error ${_describe(error)}');
+    _die(CmdReplyErr(deadReason ?? 'Connection failed', unreachable: true),
+        'error ${_describe(error)}');
   }
 
   void _onMessage(dynamic raw) {
@@ -331,10 +336,11 @@ class CommandSession {
           return const CmdReplyNeedsPairing();
         case CmdState.dead:
           final suffix = deadReason != null ? ' ($deadReason)' : '';
-          return CmdReplyErr("Can't connect to TV$suffix");
+          // A TV that answered and said no has a reason worth showing
+          return CmdReplyErr("Can't connect to TV$suffix", unreachable: !pairingRejected);
         case CmdState.connecting:
         case CmdState.ready:
-          return const CmdReplyErr('Timeout. Is the TV on and reachable?');
+          return const CmdReplyErr('Timeout. Is the TV on and reachable?', unreachable: true);
       }
     }
 
@@ -360,7 +366,7 @@ class CommandSession {
     }
     if (!sent) {
       _pending.remove(id);
-      return const CmdReplyErr('Not connected');
+      return const CmdReplyErr('Not connected', unreachable: true);
     }
     TestLog.req(sid, id, uri);
 
@@ -368,7 +374,7 @@ class CommandSession {
       return await completer.future.timeout(Duration(seconds: timeoutSecs));
     } on TimeoutException {
       _pending.remove(id);
-      return const CmdReplyErr('Timeout. Is the TV on and reachable?');
+      return const CmdReplyErr('Timeout. Is the TV on and reachable?', unreachable: true);
     }
   }
 
@@ -459,7 +465,7 @@ class CommandSession {
     // _die clears _ws, so the socket has to be taken first or it stays open
     // (and keeps pinging the TV) after every reset.
     final ws = _ws;
-    _die(const CmdReplyErr('Session closed'), why);
+    _die(const CmdReplyErr('Session closed', unreachable: true), why);
     closeQuietly(ws);
   }
 }

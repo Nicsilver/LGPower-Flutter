@@ -252,6 +252,11 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     WidgetsBinding.instance.removeObserver(this);
+    // The sheet is a route of its own, and the navigator is locked while a screen is disposed
+    final closeKeyboard = _closeKeyboard;
+    if (closeKeyboard != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => closeKeyboard());
+    }
     WifiRadio.releaseLowLatency();
     if (_hardwareKeysHooked) VolumeButtons.stop();
     _toastSub?.cancel();
@@ -308,8 +313,8 @@ class _MainScreenState extends State<MainScreen>
     TourStep(
       [_keyboardKey],
       'Keyboard',
-      "Type on the phone, send to the TV. Works in the TV's search and browser; YouTube and Netflix "
-          'only accept their own on-screen keyboard.',
+      'Type on the phone and send, or pick Direct to type straight on the TV. Works in the TV\'s '
+          'search and browser; YouTube and Netflix only accept their own on-screen keyboard.',
     ),
     TourStep(
       [_volumePillKey],
@@ -473,9 +478,11 @@ class _MainScreenState extends State<MainScreen>
     leftHanded: LayoutStore.leftHanded(_controller.prefs, TvStore.activeId(_controller.prefs)),
   );
 
+  VoidCallback? _closeKeyboard;
+
   void _openKeyboard() {
     Haptics.light();
-    unawaited(showKeyboardSheet(context, _controller));
+    _closeKeyboard = showKeyboardSheet(context, _controller);
   }
 
   Future<void> _openInputPicker() async {

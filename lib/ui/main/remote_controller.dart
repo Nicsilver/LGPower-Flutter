@@ -462,13 +462,8 @@ class RemoteController extends ChangeNotifier {
     _handleResult(result);
   }
 
-  /// Like [sendCommand], but a failure other than pairing goes back to the
-  /// caller to show where the user is looking instead of as a toast.
-  Future<Result> sendCommandForResult(Future<Result> Function() block) async {
-    Haptics.light();
-    final result = await block();
-    if (result is NeedsPairing) _handleResult(result);
-    return result;
+  void toast(String message) {
+    if (!_disposed) _toastController.add(ToastMessage(message));
   }
 
   void _handleResult(Result result) {

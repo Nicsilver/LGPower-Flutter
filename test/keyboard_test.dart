@@ -18,8 +18,6 @@ import 'package:lgpower/net/typing_support.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/net/ws_connect.dart';
 import 'package:lgpower/theme/theme_manager.dart';
-import 'package:lgpower/ui/main/remote_controller.dart';
-import 'package:lgpower/ui/main/widgets/keyboard_sheet.dart';
 import 'package:lgpower/ui/settings/keyboard_test_screen.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
 
@@ -145,12 +143,6 @@ void main() {
       expect(isSsapPermissionError('Insufficient permissions'), isTrue);
       expect(isSsapPermissionError('404 no such service'), isFalse);
       expect(isSsapPermissionError('Timeout. Is the TV on and reachable?'), isFalse);
-    });
-
-    test('the sheet line is plain for a 401 and the TV text otherwise', () {
-      expect(keyboardErrorLine('401 insufficient permissions'), keyboardPermissionLine);
-      expect(keyboardErrorLine('500 Application error'), '500 Application error');
-      expect(keyboardPermissionLine.contains('—'), isFalse);
     });
 
     test('keyboard focus is read from currentWidget', () {
@@ -475,7 +467,7 @@ void main() {
         },
       };
       final client = tv.client(await _prefs());
-      final cancel = await client.watchKeyboard((_) {});
+      final cancel = await client.watchKeyboard((_, _) {});
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(await client.typeText('hi'), isA<Typed>());
       cancel();
@@ -491,7 +483,7 @@ void main() {
       tv.keyboardPushes = [focusedPush];
       scriptAlert();
       final client = tv.client(await _prefs());
-      final cancel = await client.watchKeyboard((_) {});
+      final cancel = await client.watchKeyboard((_, _) {});
       await Future<void>.delayed(const Duration(milliseconds: 200));
       expect(await client.typeText('hi'), isA<TypeRefused>());
       cancel();
@@ -527,169 +519,120 @@ void main() {
     });
   });
 
-  group('keyboard sheet', () {
-    Future<_SheetClient> pump(WidgetTester tester, _SheetClient Function(Prefs) make, {bool mark = false, String? versionBefore, Future<void> Function(Prefs)? onRefresh}) async {
-      tester.view.physicalSize = const Size(1080, 2400);
-      tester.view.devicePixelRatio = 3.0;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      late _SheetClient client;
-      await tester.runAsync(() async {
-        final prefs = await _prefs();
-        if (versionBefore != null) await TypingSupport.noteVersion(prefs, versionBefore);
-        if (mark) await TypingSupport.markRefused(prefs);
-        client = make(prefs);
-        if (onRefresh != null) client.onRefresh = () => onRefresh(prefs);
-        final theme = AppThemeController(await ThemeManager.loadTheme('dark'));
-        await tester.pumpWidget(
-          AppTheme(
-            controller: theme,
-            child: MaterialApp(
-              home: Builder(
-                builder: (context) => Scaffold(
-                  body: TextButton(
-                    onPressed: () => showKeyboardSheet(
-                      context,
-                      RemoteController(client: client, prefs: prefs),
-                    ),
-                    child: const Text('open'),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-      });
-      await tester.tap(find.text('open'));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      return client;
-    }
+  group('keys for the TV', () {
+    late _Tv tv;
+    setUp(() async {
+      tv = _Tv();
+      await tv.start();
+    });
+    tearDown(() => tv.stop());
 
-    Future<void> typeAndSend(WidgetTester tester) async {
-      await tester.enterText(find.byType(TextField), 'hello');
-      await tester.testTextInput.receiveAction(TextInputAction.send);
-      await tester.pump();
-      await tester.pump();
-    }
+    const deleteUri = 'ssap://com.webos.service.ime/deleteCharacters';
+    const enterUri = 'ssap://com.webos.service.ime/sendEnterKey';
 
-    testWidgets('a refusal marks the TV, keeps the text and switches Send to a web search', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const CmdError('401 insufficient permissions')));
-      expect(find.byKey(const Key('keyboard_note')), findsNothing);
-      await typeAndSend(tester);
-      expect(find.text(keyboardSearchOnlyLine), findsOneWidget);
-      expect(find.text('hello'), findsOneWidget);
-      expect(TypingSupport.isRefused(client.prefs), isTrue);
-      expect(client.opened, isEmpty);
-      await tester.showKeyboard(find.byType(TextField));
-      await tester.testTextInput.receiveAction(TextInputAction.send);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(client.opened, ['hello']);
-      expect(client.sent, ['hello']);
-      expect(find.byType(KeyboardSheet), findsNothing);
+    test('Backspace and Enter are the IME calls', () async {
+      final client = tv.client(await _prefs());
+      expect(await client.deleteCharacters(3), isA<Typed>());
+      expect(await client.sendEnterKey(), isA<Typed>());
+      // A new session also asks for the TV's MACs
+      final sent = [
+        for (final r in tv.seenRequests)
+          if ((r['uri'] as String).contains('.ime/')) (r['uri'], r['payload']),
+      ];
+      expect(sent.map((s) => s.$1), [deleteUri, enterUri]);
+      expect(sent.first.$2, {'count': 3});
     });
 
-    testWidgets('a TV already marked as refusing opens in search mode and never tries to type', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const Success()), mark: true);
-      expect(find.text(keyboardSearchOnlyLine), findsOneWidget);
-      await typeAndSend(tester);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(client.sent, isEmpty);
-      expect(client.opened, ['hello']);
+    test('a permission error is a refusal, any other a plain failure', () async {
+      tv.replies[deleteUri] = (id) => {..._frame401, 'id': id};
+      tv.replies[enterUri] = (id) => {
+            'type': 'response',
+            'id': id,
+            'payload': {'returnValue': false, 'errorText': 'Invalid parameters'},
+          };
+      final client = tv.client(await _prefs());
+      expect(await client.deleteCharacters(1), isA<TypeRefused>());
+      final enter = await client.sendEnterKey();
+      expect((enter as TypeFailed).message, 'Invalid parameters');
     });
 
-    testWidgets('a new software version on a marked TV takes the sheet back to typing', (tester) async {
-      late Prefs prefs;
-      final client = await pump(tester, (p) {
-        prefs = p;
-        return _SheetClient(p, const Success());
-      }, mark: true, versionBefore: 'webOS 04 40.00', onRefresh: (p) => TypingSupport.noteVersion(p, 'webOS 04 41.00'));
-      await tester.pump();
-      expect(find.text(keyboardSearchOnlyLine), findsNothing);
-      await typeAndSend(tester);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(client.sent, ['hello']);
-      expect(client.opened, isEmpty);
-      expect(TypingSupport.isRefused(prefs), isFalse);
+    test('a TV that takes text through the notification route only is not marked for its keys', () async {
+      tv.insertTextReply = (id) => {..._frame401, 'id': id};
+      tv.replies[deleteUri] = (id) => {..._frame401, 'id': id};
+      tv.replies['ssap://system.notifications/createAlert'] =
+          (id) => {'type': 'response', 'id': id, 'payload': {'returnValue': true, 'alertId': 'a1'}};
+      tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {
+            'returnValue': true,
+            'currentWidget': {'focus': true, 'surroundingTextLength': 0},
+          },
+        },
+      ];
+      tv.pushOnCloseAlert = {
+        'type': 'response',
+        'payload': {
+          'returnValue': true,
+          'currentWidget': {'focus': true, 'surroundingTextLength': 2},
+        },
+      };
+      final client = tv.client(await _prefs());
+      final cancel = await client.watchKeyboard((_, _) {});
+      await _until(() => client.keyboardTextLength == 0);
+      expect(await client.typeText('hi'), isA<Typed>());
+      final delete = await client.deleteCharacters(1);
+      expect((delete as TypeFailed).message, 'This TV only takes text, not Backspace or Enter');
+      cancel();
     });
 
-    testWidgets('a TV that will not open the link says so', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const Success()), mark: true);
-      client.openResult = const CmdError('401 insufficient permissions');
-      await typeAndSend(tester);
-      expect(find.text(keyboardLinkLine), findsOneWidget);
-      expect(find.byType(KeyboardSheet), findsOneWidget);
+    test('the watch passes on that the focus moved', () async {
+      tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': true}, 'focusChanged': true},
+        },
+      ];
+      final client = tv.client(await _prefs());
+      final seen = <(KeyboardFocus, bool)>[];
+      final cancel = await client.watchKeyboard((focus, moved) => seen.add((focus, moved)));
+      await _until(() => seen.isNotEmpty);
+      expect(seen, [(KeyboardFocus.focused, true)]);
+      cancel();
     });
 
-    testWidgets('another error shows the TV text', (tester) async {
-      await pump(tester, (p) => _SheetClient(p, const CmdError('500 Application error')));
-      await typeAndSend(tester);
-      expect(find.text('500 Application error'), findsOneWidget);
-      expect(find.text(keyboardPermissionLine), findsNothing);
+    test('no connection reads as unreachable, a refused pairing keeps its reason', () async {
+      final prefs = await _prefs();
+      final gone = WebOsClient(prefs,
+          commandSessionFactory: (ip, p) => CommandSession(ip, p,
+              connector: (url) => Future.error(const SocketException('refused'))));
+      expect(((await gone.typeText('a')) as TypeFailed).message, "Can't reach the TV");
+      expect(((await gone.sendEnterKey()) as TypeFailed).message, "Can't reach the TV");
     });
 
-    testWidgets('no focused text field on the TV shows the hint, a focus clears it', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const Success()));
-      expect(find.text(keyboardNoFocusHint), findsNothing);
-      client.focus!(KeyboardFocus.none);
-      await tester.pump();
-      expect(find.text(keyboardNoFocusHint), findsOneWidget);
-      client.focus!(KeyboardFocus.focused);
-      await tester.pump();
-      expect(find.text(keyboardNoFocusHint), findsNothing);
-    });
-
-    testWidgets('the keyboard subscription is held while open and cancelled on dismiss', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const Success()));
-      expect(client.watching, 1);
-      await tester.tapAt(const Offset(5, 5));
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(find.byType(KeyboardSheet), findsNothing);
-      expect(client.watching, 0);
-    });
-
-    testWidgets('success sends the text and closes the sheet', (tester) async {
-      final client = await pump(tester, (p) => _SheetClient(p, const Success()));
-      await typeAndSend(tester);
-      await tester.pump(const Duration(milliseconds: 400));
-      expect(client.sent, ['hello']);
-      expect(find.byType(KeyboardSheet), findsNothing);
+    test('the reported length is forgotten when the focused field has none', () async {
+      Map<String, dynamic> push(Map<String, dynamic> widget) => {
+            'type': 'response',
+            'payload': {'returnValue': true, 'currentWidget': widget},
+          };
+      tv.keyboardPushes = [
+        push({'focus': true, 'surroundingTextLength': 4}),
+        push({'focus': true, 'hiddenText': true}),
+      ];
+      final client = tv.client(await _prefs());
+      final seen = <int?>[];
+      final cancel = await client.watchKeyboard((_, _) => seen.add(client.keyboardTextLength));
+      await _until(() => seen.length == 2);
+      expect(seen, [4, null]);
+      cancel();
     });
   });
 }
 
-class _SheetClient extends WebOsClient {
-  _SheetClient(super.prefs, this.result);
-
-  final Result result;
-  final sent = <String>[];
-  final opened = <String>[];
-  Result openResult = const Success();
-  Future<void> Function()? onRefresh;
-  void Function(KeyboardFocus)? focus;
-  int watching = 0;
-
-  @override
-  Future<void> refreshSoftwareVersion() async => onRefresh?.call();
-
-  @override
-  Future<Result> openInBrowser(String text) async {
-    opened.add(text);
-    return openResult;
+Future<void> _until(bool Function() done) async {
+  final end = DateTime.now().add(const Duration(seconds: 3));
+  while (!done() && DateTime.now().isBefore(end)) {
+    await Future<void>.delayed(const Duration(milliseconds: 10));
   }
-
-  @override
-  Future<Result> sendText(String text) async {
-    sent.add(text);
-    return result;
-  }
-
-  @override
-  Future<void Function()> watchKeyboard(void Function(KeyboardFocus) listener) async {
-    focus = listener;
-    watching++;
-    return () => watching--;
-  }
+  expect(done(), isTrue);
 }

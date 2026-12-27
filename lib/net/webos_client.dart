@@ -44,12 +44,6 @@ class NeedsPairing extends Result {
   const NeedsPairing();
 }
 
-/// Typing refused with a permission error after every fallback; the keyboard
-/// sheet reads it to switch to the web search.
-class CmdRefused extends CmdError {
-  const CmdRefused() : super('401 insufficient permissions');
-}
-
 sealed class TypeResult {
   const TypeResult();
 }
@@ -74,8 +68,13 @@ class TypeFailed extends TypeResult {
 }
 
 class CmdError extends Result {
-  const CmdError(this.message);
+  const CmdError(this.message, {this.unreachable = false});
   final String message;
+
+  /// No answer from the TV; [message] is then a raw connection error.
+  final bool unreachable;
+
+  String get shown => unreachable ? "Can't reach the TV" : message;
 }
 
 const String factoryAppId = 'com.webos.app.factorywin';
@@ -102,6 +101,9 @@ const List<String> _offTransitions = ['Power Off', 'Standby', 'Suspend'];
 /// with `Presence` because `NeedsPairing` already names a [Result] variant.
 sealed class Presence {
   const Presence();
+
+  /// The TV itself reports that it is off.
+  bool get knownOff => false;
 }
 
 class PresenceUnknown extends Presence {
@@ -128,6 +130,9 @@ class PresenceReported extends Presence {
       !_offTransitions.any((t) => processing?.contains(t) ?? false);
 
   bool get screenOff => state == 'Screen Off';
+
+  @override
+  bool get knownOff => !isOn;
 }
 
 /// Stands in for the power state on a TV that has no way to report one.
@@ -512,7 +517,8 @@ class WebOsClient {
   Result _resultOf(CmdReply reply) => switch (reply) {
         CmdReplyOk() => const Success(),
         CmdReplyNeedsPairing() => const NeedsPairing(),
-        CmdReplyErr(:final message) => CmdError(message),
+        CmdReplyErr(:final message, :final unreachable) =>
+          CmdError(message, unreachable: unreachable),
       };
 
   /// Ends a held d-pad key: repeats still queued for it are discarded.
@@ -951,9 +957,34 @@ class WebOsClient {
         return const Typed();
       case NeedsPairing():
         return const TypeNeedsPairing();
-      case CmdError(:final message):
-        if (!isSsapPermissionError(message)) return TypeFailed(message);
-        return await _typeThroughNotification(text) ? const Typed() : const TypeRefused();
+      case CmdError(:final message, :final shown):
+        if (!isSsapPermissionError(message)) return TypeFailed(shown);
+        if (!await _typeThroughNotification(text)) return const TypeRefused();
+        _typedThroughNotification = true;
+        return const Typed();
+    }
+  }
+
+  Future<TypeResult> deleteCharacters(int count) =>
+      _editKey('ssap://com.webos.service.ime/deleteCharacters', {'count': count});
+
+  Future<TypeResult> sendEnterKey() => _editKey('ssap://com.webos.service.ime/sendEnterKey', {});
+
+  bool _typedThroughNotification = false;
+
+  // No notification route for these: nothing the TV reports would show that an Enter arrived
+  Future<TypeResult> _editKey(String uri, Map<String, dynamic> payload) async {
+    switch (await _execute(uri, payload: payload)) {
+      case Success():
+        return const Typed();
+      case NeedsPairing():
+        return const TypeNeedsPairing();
+      case CmdError(:final message, :final shown):
+        if (!isSsapPermissionError(message)) return TypeFailed(shown);
+        // Text still gets in the other way, so the TV is not marked as refusing typing
+        return _typedThroughNotification
+            ? const TypeFailed('This TV only takes text, not Backspace or Enter')
+            : const TypeRefused();
     }
   }
 
@@ -984,12 +1015,20 @@ class WebOsClient {
   KeyboardFocus _kbdFocus = KeyboardFocus.unknown;
   int _kbdTextLength = -1;
 
+  /// Length of the focused field's text as the TV last reported it, null when
+  /// it reported none.
+  int? get keyboardTextLength => _kbdTextLength >= 0 ? _kbdTextLength : null;
+
   void _noteKeyboardPayload(Map<String, dynamic> payload) {
     final focus = parseKeyboardFocus(payload);
     if (focus != KeyboardFocus.unknown) _kbdFocus = focus;
-    if (focus == KeyboardFocus.none) _kbdTextLength = -1;
     final length = keyboardTextLengthOf(payload);
-    if (length != null) _kbdTextLength = length;
+    // A focused field without a length is a hidden one; the last field's length is not its own
+    if (length != null) {
+      _kbdTextLength = length;
+    } else if (focus != KeyboardFocus.unknown) {
+      _kbdTextLength = -1;
+    }
   }
 
   CommandSession? _versionReadFor;
@@ -1027,25 +1066,48 @@ class WebOsClient {
   }
 
   /// Holds the TV's remote-keyboard subscription on the shared command
-  /// session and reports whether a text field has focus. Returns the cancel
-  /// function; a session that is not ready in time just never reports.
-  Future<void Function()> watchKeyboard(void Function(KeyboardFocus) listener) async {
+  /// session and reports whether a text field has focus, and whether the focus
+  /// moved. Returns the cancel function; a session that is not ready in time just never reports, and one
+  /// that dies is followed by the next.
+  Future<void Function()> watchKeyboard(
+      void Function(KeyboardFocus, bool moved) listener) async {
     if (tvIp.isEmpty) return () {};
-    final session = _commandSession();
-    await session.awaitReady(timeout: const Duration(seconds: 4));
-    final id = session.subscribe(
-      'ssap://com.webos.service.ime/registerRemoteKeyboard',
-      (payload) {
-        if (payload != null) {
-          _noteKeyboardPayload(payload);
-          listener(parseKeyboardFocus(payload));
-        }
-      },
-    );
+    await _commandSession().awaitReady(timeout: const Duration(seconds: 4));
+    var stopped = false;
+    Timer? retry;
+    void Function()? unsubscribe;
+    void attach() {
+      if (stopped) return;
+      // Past the first one, only the session something else keeps up: this never redials
+      final session = _sharedCommandSession;
+      final id = session != null && session.state == CmdState.ready && session.ip == tvIp
+          ? session.subscribe('ssap://com.webos.service.ime/registerRemoteKeyboard', (payload) {
+              if (payload == null) return;
+              _noteKeyboardPayload(payload);
+              listener(parseKeyboardFocus(payload), keyboardFocusMoved(payload));
+            })
+          : null;
+      if (session == null || id == null) {
+        retry = Timer(const Duration(seconds: 1), attach);
+        return;
+      }
+      unsubscribe = () => session.unsubscribe(id);
+      unawaited(session.awaitDeath().then((_) {
+        if (stopped) return;
+        session.unsubscribe(id);
+        _kbdTextLength = -1;
+        listener(KeyboardFocus.unknown, false);
+        attach();
+      }));
+    }
+
+    attach();
     return () {
+      stopped = true;
+      retry?.cancel();
       _kbdFocus = KeyboardFocus.unknown;
       _kbdTextLength = -1;
-      if (id != null) session.unsubscribe(id);
+      unsubscribe?.call();
     };
   }
 

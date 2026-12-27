@@ -1,6 +1,3 @@
-import 'ssap_messages.dart';
-
-const String keyboardPermissionLine = "This TV doesn't allow typing from this app";
 const String keyboardSearchOnlyLine =
     'Newer LG TVs (webOS 25 and 26) block typing from apps. Send searches the web on the TV instead.';
 const String keyboardLinkLine = "This TV won't open links from this app";
@@ -24,7 +21,6 @@ KeyboardFocus parseKeyboardFocus(Map<String, dynamic>? payload) {
   };
 }
 
-/// The sheet line for a failed `insertText`: a plain sentence for a
-/// permission denial, the TV's own text for anything else.
-String keyboardErrorLine(String message) =>
-    isSsapPermissionError(message) ? keyboardPermissionLine : message;
+/// True when the report says the focus moved. From one field straight to
+/// another, focus stays true throughout.
+bool keyboardFocusMoved(Map<String, dynamic>? payload) => payload?['focusChanged'] == true;
