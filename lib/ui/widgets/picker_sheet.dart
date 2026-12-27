@@ -23,6 +23,8 @@ Future<void> showPickerSheet(
   (String id, String label)? footer,
 }) {
   final theme = AppTheme.of(context);
+  // The rows still take taps in the moment before the sheet closes
+  var picked = false;
   return showModalBottomSheet<void>(
     context: context,
     backgroundColor: Colors.transparent,
@@ -37,23 +39,34 @@ Future<void> showPickerSheet(
     // top of the windowBg container painting its own 20dp top radius below.
     shape: const RoundedRectangleBorder(),
     builder: (sheetContext) {
+      // Closed another way meanwhile, a pop would take the screen below
+      void close() {
+        if (sheetContext.mounted && (ModalRoute.of(sheetContext)?.isCurrent ?? false)) {
+          Navigator.of(sheetContext).pop();
+        }
+      }
+
       Widget tile(PickerRow row, {required bool longPress}) => _PickerRowTile(
         row: row,
         theme: theme,
         onTap: () async {
+          if (picked) return;
+          picked = true;
           // Let the ripple show before the sheet goes away.
           await Future.delayed(const Duration(milliseconds: 110));
-          if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+          close();
           onSelect(row.$1);
         },
         onLongPress: !longPress || onLongPress == null
             ? null
             : () {
+                if (picked) return;
+                picked = true;
                 // Flutter has no equivalent of Android's
                 // HapticFeedbackConstants.LONG_PRESS; heavy is the closest
                 // built-in analog.
                 Haptics.heavy();
-                Navigator.of(sheetContext).pop();
+                close();
                 onLongPress(row.$1);
               },
       );
