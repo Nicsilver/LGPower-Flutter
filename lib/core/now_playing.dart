@@ -1,4 +1,5 @@
 import '../net/webos_client.dart';
+import 'input_choices.dart';
 
 /// One hand's top line: [title] in large, [detail] under it.
 typedef NowLine = ({String title, String detail});
@@ -15,7 +16,7 @@ String? appName(String appId, Map<String, String> known, List<InputSource> input
   if (appId == homeApp) return 'Home screen';
   final name = known[appId];
   if (name != null) return name;
-  if (appId == 'com.webos.app.livetv') return 'Live TV';
+  if (appId == liveTvApp) return 'Live TV';
   final port = _hdmiApp.firstMatch(appId)?.group(1);
   if (port == null) return null;
   return inputs.where((i) => i.id == 'HDMI_$port').firstOrNull?.label ?? 'HDMI $port';

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../../core/haptics.dart';
+import '../../../core/input_choices.dart';
 import '../../../theme/theme_manager.dart';
 import '../../widgets/app_icon.dart';
 import '../dims.dart';
@@ -244,7 +245,7 @@ class _NumpadPageState extends State<NumpadPage> with SingleTickerProviderStateM
               smallKey(
                 'LIVE TV',
                 () => unawaited(widget.controller.sendCommand(
-                    () => widget.controller.client.launchApp('com.webos.app.livetv'))),
+                    () => widget.controller.client.launchApp(liveTvApp))),
                 cd: 'Live TV',
               ),
             ],

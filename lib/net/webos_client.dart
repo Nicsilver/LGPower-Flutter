@@ -165,9 +165,10 @@ class TvState {
 }
 
 class InputSource {
-  const InputSource(this.id, this.label);
+  const InputSource(this.id, this.label, [this.appId = '']);
   final String id;
   final String label;
+  final String appId;
 }
 
 class TvApp {
@@ -888,7 +889,8 @@ class WebOsClient {
       final id = device['id'] as String? ?? '';
       if (id.isEmpty) continue;
       final label = device['label'] as String?;
-      list.add(InputSource(id, (label == null || label.isEmpty) ? id : label));
+      final appId = device['appId'];
+      list.add(InputSource(id, (label == null || label.isEmpty) ? id : label, appId is String ? appId : ''));
     }
     return (list, list.isEmpty ? 'No inputs found' : null);
   }

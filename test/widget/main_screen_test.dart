@@ -164,8 +164,23 @@ class FakeWebOsClient extends WebOsClient {
   // Refreshed on every connect for the after-wake picker's cache; a real
   // call would open a socket to the fake address.
   @override
-  Future<(List<InputSource>, String?)> getInputs() async =>
-      (const <InputSource>[], null);
+  Future<(List<InputSource>, String?)> getInputs() async => inputs;
+  (List<InputSource>, String?) inputs = (const [], null);
+
+  /// What the Input picker sent.
+  final inputCalls = <String>[];
+
+  @override
+  Future<Result> launchApp(String id) async {
+    inputCalls.add('launch $id');
+    return const Success();
+  }
+
+  @override
+  Future<Result> switchInput(String id) async {
+    inputCalls.add('input $id');
+    return const Success();
+  }
 }
 
 Future<Prefs> _freshPrefs() async {
@@ -900,6 +915,44 @@ void main() {
     await tester.pump();
     expect(dotColor(), const Color(0xFFFF9800));
   });
+  group('input picker', () {
+    Finder tvRows() => find.descendant(of: find.byType(BottomSheet), matching: find.text('TV'));
+
+    Future<FakeWebOsClient> open(WidgetTester tester, (List<InputSource>, String?) inputs) async {
+      final prefs = await _freshPrefs();
+      final client = FakeWebOsClient(prefs)..inputs = inputs;
+      await _pumpMainScreen(tester, prefs: prefs, client: client);
+      await tester.tap(find.bySemanticsLabel('Input Source'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      return client;
+    }
+
+    testWidgets('TV opens live TV, an input named TV is still that input', (tester) async {
+      const inputs = [InputSource('HDMI_1', 'TV'), InputSource('HDMI_2', 'PlayStation 5')];
+      final client = await open(tester, (inputs, null));
+      await tester.tap(tvRows().first);
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.inputCalls, ['launch com.webos.app.livetv']);
+      // The sheet is gone only after its closing animation
+      await tester.pump(const Duration(seconds: 1));
+
+      await tester.tap(find.bySemanticsLabel('Input Source'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(tvRows().last);
+      await tester.pump(const Duration(seconds: 1));
+      expect(client.inputCalls.last, 'input HDMI_1');
+    });
+
+    testWidgets('a list that fails to load shows its message and no menu', (tester) async {
+      await open(tester, (const [], 'Not connected'));
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+    });
+  });
+
   test('a brightness drag the TV refuses says so once, other failures never', () async {
     final prefs = await _freshPrefs();
     final client = FakeWebOsClient(prefs);

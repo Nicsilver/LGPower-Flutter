@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/haptics.dart';
+import '../../core/input_choices.dart';
 import '../../core/layout_store.dart';
 import '../../core/prefs.dart';
 import '../../core/right_pill.dart';
@@ -496,9 +497,11 @@ class _MainScreenState extends State<MainScreen>
     await showPickerSheet(
       context,
       title: 'Input Source',
-      rows: [for (final i in inputs) (i.id, i.label, false)],
+      rows: [for (final i in inputChoices(inputs)) (i.id, i.label, false)],
       onSelect: (id) => unawaited(
-        _controller.sendCommand(() => _controller.client.switchInput(id)),
+        _controller.sendCommand(
+          () => id == liveTvApp ? _controller.client.launchApp(id) : _controller.client.switchInput(id),
+        ),
       ),
     );
   }
