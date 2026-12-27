@@ -40,6 +40,9 @@ private final class VolumeButtons {
   private var userVolume: Float?
   // A route change (AirPods, CarPlay) changes outputVolume without a press.
   private var ignoreUntil = Date.distantPast
+  // Dictation and Siri take the audio session, and the volume they leave or
+  // return to is not a press.
+  private var interrupted = false
   private var wanted = false
   private var attached = false
 
@@ -78,6 +81,25 @@ private final class VolumeButtons {
         self.rebase()
       }
     }
+    center.addObserver(forName: AVAudioSession.interruptionNotification, object: nil, queue: .main) { [weak self] note in
+      guard let self = self, self.attached,
+        let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
+        let type = AVAudioSession.InterruptionType(rawValue: raw)
+      else { return }
+      if type == .began {
+        self.interrupted = true
+        return
+      }
+      self.interrupted = false
+      // iOS leaves an interrupted session inactive, and outputVolume then
+      // reports no presses.
+      try? self.session.setActive(true)
+      self.ignoreUntil = Date().addingTimeInterval(0.5)
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
+        guard let self = self, self.attached, !self.interrupted else { return }
+        self.rebase()
+      }
+    }
   }
 
   private func attach() {
@@ -96,6 +118,7 @@ private final class VolumeButtons {
     window.addSubview(view)
     volumeView = view
     attached = true
+    interrupted = false
     userVolume = nil
     // The slider only works once the view is in a window for a moment.
     ignoreUntil = Date().addingTimeInterval(0.3)
@@ -141,7 +164,7 @@ private final class VolumeButtons {
   }
 
   private func volumeChanged(_ volume: Float) {
-    guard attached, Date() >= ignoreUntil, abs(volume - baseVolume) > 0.001 else { return }
+    guard attached, !interrupted, Date() >= ignoreUntil, abs(volume - baseVolume) > 0.001 else { return }
     channel.invokeMethod("press", arguments: volume > baseVolume ? "up" : "down")
     setVolume(baseVolume)
   }
