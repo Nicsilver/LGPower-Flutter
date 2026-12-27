@@ -1,5 +1,7 @@
 // The volume and brightness sliders following the TV: what the TV's own remote
 // or a picture mode switch does, without moving a level under the finger.
+import 'dart:async';
+
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -21,6 +23,16 @@ class _Tv extends FakeWebOsClient {
   final brightnessByMode = {'expert1': 70, 'eco': 55};
   int volume = 18;
 
+  /// Answers to the next reads of both levels, given when a test completes them.
+  Completer<void>? slowRead;
+  Completer<Result>? slowSwitch;
+  int polls = 0;
+  bool keysThrow = false;
+  bool steps = false;
+
+  @override
+  bool get volumeNeedsKeys => steps;
+
   /// While set, reads still answer with this mode, like a TV mid-switch.
   String? stillReports;
 
@@ -33,12 +45,17 @@ class _Tv extends FakeWebOsClient {
   Future<VolumeState?> getVolume() async => VolumeState(volume, false);
 
   @override
-  Future<TvState?> getTvState() async => TvState(brightness, volume, false);
+  Future<TvState?> getTvState() async {
+    polls++;
+    final state = TvState(brightness, volume, false);
+    await slowRead?.future;
+    return state;
+  }
 
   @override
   Future<Result> setPictureMode(String next) async {
     mode = next;
-    return const Success();
+    return slowSwitch?.future ?? const Success();
   }
 
   @override
@@ -49,6 +66,7 @@ class _Tv extends FakeWebOsClient {
 
   @override
   Future<Result> pressKey(String keyCode, {Object? hold}) async {
+    if (keysThrow) throw StateError('socket');
     if (keyCode == 'VOLUMEUP') volume++;
     return super.pressKey(keyCode);
   }
@@ -109,6 +127,42 @@ void main() {
     });
   });
 
+  test('the poll stays at one read per 5 s through reports and quick pauses, and stops with the TV', () {
+    withRemote((async, remote, tv) {
+      expect(tv.polls, 1);
+      const on = PresenceReported('Active', null);
+      tv.emit(on);
+      tv.emit(on);
+      async.flushMicrotasks();
+      expect(tv.polls, 1);
+
+      // Left and back while a read is still unanswered
+      final slow = tv.slowRead = Completer<void>();
+      async.elapse(const Duration(seconds: 5));
+      expect(tv.polls, 2);
+      remote.onPause();
+      remote.onResume();
+      tv.emit(on);
+      tv.slowRead = null;
+      slow.complete();
+      async.flushMicrotasks();
+      final before = tv.polls;
+      async.elapse(const Duration(seconds: 15));
+      expect(tv.polls - before, 3);
+
+      tv.emit(const PresenceReported('Power Off', null));
+      async.elapse(const Duration(seconds: 20));
+      expect(tv.polls - before, 3);
+      tv.emit(on);
+      async.flushMicrotasks();
+      expect(tv.polls - before, 4);
+      remote.onPause();
+      async.elapse(const Duration(seconds: 20));
+      expect(tv.polls - before, 4);
+      expect(async.pendingTimers, isEmpty);
+    });
+  });
+
   test('one watch of each while the remote is open, none in the background', () {
     withRemote((async, remote, tv) {
       expect((tv.liveVolumeWatches, tv.liveBrightnessWatches), (1, 1));
@@ -140,6 +194,96 @@ void main() {
       tv.stillReports = null;
       async.elapse(const Duration(seconds: 1));
       expect(remote.currentBrightness, 55);
+    });
+  });
+
+  test('taps right after a picture mode pick step from the new mode', () {
+    withRemote((async, remote, tv) {
+      final switched = tv.slowSwitch = Completer<Result>();
+      remote.setPictureMode('eco');
+      remote.brightnessTapUp();
+      remote.brightnessTapUp();
+      async.elapse(const Duration(seconds: 1));
+      expect(tv.setBrightnessCalls, isEmpty);
+      switched.complete(const Success());
+      async.elapse(const Duration(milliseconds: 200));
+      expect(tv.setBrightnessCalls, [65]);
+      remote.brightnessTapDown();
+      async.elapse(const Duration(seconds: 6));
+      expect(tv.setBrightnessCalls, [65, 60]);
+      expect(remote.currentBrightness, 60);
+    });
+  });
+
+  test('taps after a pick the TV refused still count, taps before leaving do not', () {
+    withRemote((async, remote, tv) {
+      final refused = tv.slowSwitch = Completer<Result>();
+      remote.setPictureMode('eco');
+      remote.brightnessTapDown();
+      refused.complete(const CmdError('no'));
+      tv.mode = 'expert1';
+      async.flushMicrotasks();
+      expect(tv.setBrightnessCalls, [65]);
+
+      tv.slowSwitch = null;
+      remote.setPictureMode('eco');
+      remote.brightnessTapDown();
+      remote.onPause();
+      remote.onResume();
+      async.elapse(const Duration(seconds: 6));
+      expect(tv.setBrightnessCalls, [65]);
+      remote.brightnessTapDown();
+      expect(tv.setBrightnessCalls, [65, 50]);
+    });
+  });
+
+  test('a drag the system takes away sends nothing more and follows the TV again', () {
+    withRemote((async, remote, tv) {
+      remote.volumeDragMove(60);
+      remote.volumeDragDropped();
+      remote.brightnessDragMove(20);
+      remote.brightnessDragDropped();
+      async.elapse(const Duration(seconds: 1));
+      expect([...tv.setVolumeCalls, ...tv.setBrightnessCalls], isEmpty);
+      expect((remote.currentVolume, remote.currentBrightness), (18, 70));
+      tv.pushVolume(30);
+      expect(remote.currentVolume, 30);
+    });
+  });
+
+  test('a stepped drag that is taken away stops where it got to', () {
+    withRemote((async, remote, tv) {
+      tv.steps = true;
+      remote.volumeDragMove(60);
+      async.elapse(const Duration(milliseconds: 250));
+      remote.volumeDragDropped();
+      final pressed = tv.pressedKeys.length;
+      expect(pressed, greaterThan(0));
+      async.elapse(const Duration(seconds: 1));
+      expect(tv.pressedKeys.length, pressed);
+      expect(remote.currentVolume, tv.volume);
+      tv.pushVolume(5);
+      expect(remote.currentVolume, 5);
+    });
+  });
+
+  test('a key that throws does not leave the slider deaf', () {
+    withRemote((async, remote, tv) {
+      tv.keysThrow = true;
+      remote.hardwareVolumeUp().ignore();
+      async.elapse(const Duration(seconds: 1));
+      tv.pushVolume(12);
+      expect(remote.currentVolume, 12);
+    });
+  });
+
+  test('the poll does not undo a mute that is still settling', () {
+    withRemote((async, remote, tv) {
+      async.elapse(const Duration(milliseconds: 4500));
+      remote.toggleMute();
+      async.elapse(const Duration(seconds: 1));
+      expect(tv.polls, 2);
+      expect(remote.currentMuted, isTrue);
     });
   });
 

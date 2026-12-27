@@ -42,6 +42,7 @@ class LevelPill extends StatefulWidget {
     this.onTapDown,
     this.onDragMove,
     this.onDragEnd,
+    this.onDragDropped,
     this.pillKey,
   });
 
@@ -69,6 +70,9 @@ class LevelPill extends StatefulWidget {
   final ValueChanged<int>? onDragMove;
   final ValueChanged<int>? onDragEnd;
 
+  /// The drag was taken away, or the pill went away under the finger.
+  final VoidCallback? onDragDropped;
+
   @override
   State<LevelPill> createState() => _LevelPillState();
 }
@@ -80,7 +84,6 @@ class _LevelPillState extends State<LevelPill> {
   Timer? _initialDelay;
   Timer? _repeat;
   bool _repeatIsUp = false;
-  int? _dragLevel;
 
   int _levelFromY(double y) => levelAt(y, widget.height, vertical: true);
 
@@ -94,6 +97,7 @@ class _LevelPillState extends State<LevelPill> {
   @override
   void dispose() {
     _cancelTimers();
+    if (_gesture.dragging) widget.onDragDropped?.call();
     super.dispose();
   }
 
@@ -141,7 +145,6 @@ class _LevelPillState extends State<LevelPill> {
     }
     if (_gesture.dragging) {
       final level = _levelFromY(y);
-      _dragLevel = level;
       widget.onDragMove?.call(level);
       _gesture.tick(level);
     }
@@ -167,7 +170,6 @@ class _LevelPillState extends State<LevelPill> {
       }
     }
     _gesture.dragging = false;
-    _dragLevel = null;
   }
 
   void _onCancel(PointerCancelEvent event) {
@@ -177,11 +179,9 @@ class _LevelPillState extends State<LevelPill> {
       _showTop = false;
       _showBottom = false;
     });
+    final dragged = _gesture.dragging;
     _gesture.dragging = false;
-    // A drag the system takes away still ends, or its send loop and hold on the level stay
-    final draggedTo = _dragLevel;
-    _dragLevel = null;
-    if (draggedTo != null) widget.onDragEnd?.call(draggedTo);
+    if (dragged) widget.onDragDropped?.call();
   }
 
   @override

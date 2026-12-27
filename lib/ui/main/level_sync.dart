@@ -22,11 +22,18 @@ class LevelSync {
   int _writes = 0;
   bool _held = false;
   Duration? _echoUntil;
+  int _modePick = 0;
+  bool _modePending = false;
+  int _heldSteps = 0;
 
   /// Taken before asking the TV, and handed to [accepts] with the answer.
   int asking() => _changes;
 
   bool accepts(int asked) => !_held && _writes == 0 && asked == _changes;
+
+  /// As [accepts], for the routine poll: a change still settling has a read of
+  /// its own coming.
+  bool acceptsPoll(int asked) => accepts(asked) && pushWait() == Duration.zero;
 
   /// For what the TV pushes by itself: zero to show it, or how long to wait
   /// before reading the level instead. Null to drop it, because a read follows
@@ -42,6 +49,7 @@ class LevelSync {
   void dragging() {
     _held = true;
     _changes++;
+    forgetSteps();
   }
 
   void released() {
@@ -68,6 +76,35 @@ class LevelSync {
     if (current == null || until > current) _echoUntil = until;
   }
 
-  /// Earlier questions were about another picture mode, or another TV.
+  /// Earlier questions were about another TV.
   void outdate() => _changes++;
+
+  /// The TV is switching picture mode, so earlier questions were about the old
+  /// one, and a step would start from its level. Returns what [modeSettled]
+  /// wants once the new level was read.
+  int modeChanged() {
+    _changes++;
+    _modePending = true;
+    return ++_modePick;
+  }
+
+  /// Keeps a step of [by] for [modeSettled]; false when there is nothing to
+  /// wait for.
+  bool holdStep(int by) {
+    if (_modePending) _heldSteps += by;
+    return _modePending;
+  }
+
+  /// The steps kept meanwhile, to take now. A newer switch keeps them waiting.
+  int modeSettled(int pick) {
+    if (pick != _modePick) return 0;
+    final steps = _heldSteps;
+    forgetSteps();
+    return steps;
+  }
+
+  void forgetSteps() {
+    _modePending = false;
+    _heldSteps = 0;
+  }
 }

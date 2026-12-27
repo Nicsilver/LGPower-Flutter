@@ -447,6 +447,17 @@ void main() {
       expect(client.setBrightnessCalls, contains(100));
     });
 
+    testWidgets('a drag the system takes away sends no level of its own', (tester) async {
+      final (client, rect) = await pumpWithSwipe(tester, swipe: true);
+
+      final gesture = await tester.startGesture(rect.center);
+      await gesture.moveTo(Offset(rect.center.dx, rect.top));
+      await gesture.cancel();
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(client.setBrightnessCalls, isEmpty);
+    });
+
     testWidgets('off: plain taps on the halves still step the brightness', (
       tester,
     ) async {

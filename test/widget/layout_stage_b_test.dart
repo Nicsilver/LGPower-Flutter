@@ -370,6 +370,16 @@ void main() {
       expect(rig.client.frames.where((f) => !f.startsWith('move:')), isEmpty);
     });
 
+    testWidgets('a volume drag the system takes away sends no level of its own', (tester) async {
+      final rig = await _pump(tester, RemoteLayout.touch);
+      final volume = tester.getRect(find.byType(LayoutSlider));
+      final finger = await tester.startGesture(volume.centerLeft + const Offset(100, 0));
+      await finger.moveBy(const Offset(120, 0));
+      await finger.cancel();
+      await tester.pump(const Duration(seconds: 1));
+      expect(rig.client.setVolumeCalls, isEmpty);
+    });
+
     testWidgets('a touch the system takes away does not click', (tester) async {
       final rig = await _pump(tester, RemoteLayout.touch);
       final finger = await tester.startGesture(tester.getCenter(pad));

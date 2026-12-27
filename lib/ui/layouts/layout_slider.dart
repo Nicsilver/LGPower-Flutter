@@ -97,7 +97,7 @@ class _LayoutSliderState extends State<LayoutSlider> {
     if (!mounted || event.pointer != _pointer) return;
     final draggedTo = _dragLevel;
     _finish();
-    if (draggedTo != null) widget.host.controller.volumeDragEnd(draggedTo);
+    if (draggedTo != null) widget.host.controller.volumeDragDropped();
   }
 
   @override

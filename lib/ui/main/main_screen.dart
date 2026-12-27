@@ -1090,6 +1090,7 @@ class _MainScreenState extends State<MainScreen>
           swipeEnabled: _controller.volumeSwipe,
           onDragMove: _controller.volumeDragMove,
           onDragEnd: _controller.volumeDragEnd,
+          onDragDropped: _controller.volumeDragDropped,
         ),
         SizedBox(width: dims.pillGap),
         _controller.padInsteadOfDpad && !_dpadSwapped
@@ -1126,6 +1127,7 @@ class _MainScreenState extends State<MainScreen>
                 swipeEnabled: _controller.brightnessSwipe,
                 onDragMove: _controller.brightnessDragMove,
                 onDragEnd: _controller.brightnessDragEnd,
+                onDragDropped: _controller.brightnessDragDropped,
               ),
       ],
     );
