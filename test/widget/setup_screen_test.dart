@@ -120,36 +120,6 @@ void main() {
       });
     });
 
-    testWidgets('shows while searching and after "No TVs found", not in add mode', (
-      tester,
-    ) async {
-      final (client, controller) = await _harness();
-      final never = Completer<List<FoundTv>>();
-      await tester.pumpWidget(_app(client, controller, discover: () => never.future));
-      await tester.pump();
-      expect(find.text('Searching for TVs on your network…'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-
-      final (client2, controller2) = await _harness();
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        _app(client2, controller2, discover: () async => const []),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('No TVs found on this network'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsOneWidget);
-
-      final (client3, controller3) = await _harness();
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(
-        _app(client3, controller3, discover: () async => const [], addMode: true),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.byTooltip('Settings'), findsNothing);
-    });
-
     testWidgets('opens Settings without a TV, with the tip button and no TV-bound sections', (
       tester,
     ) async {
@@ -169,6 +139,7 @@ void main() {
       expect(find.text('Settings'), findsOneWidget);
       expect(find.text('Leave a tip'), findsOneWidget);
       expect(find.text('Release notes'), findsOneWidget);
+      expect(find.text('Contact'), findsOneWidget);
       expect(find.text('Theme'), findsOneWidget);
       expect(find.text('Add a TV'), findsNothing);
       expect(find.text('Load Apps from TV'), findsNothing);
@@ -181,32 +152,51 @@ void main() {
       expect(find.byTooltip('Settings'), findsOneWidget);
     });
 
-    testWidgets('hides while pairing', (tester) async {
+  });
+
+  group('discovery states', () {
+    const irLink = 'Skip, use the IR service remote';
+
+    testWidgets('searching, then "No TVs found", which keeps scanning and fills in a late TV', (
+      tester,
+    ) async {
       final (client, controller) = await _harness();
-      final fake = _FakePairing();
+      var calls = 0;
+      final first = Completer<List<FoundTv>>();
+      final lateTv = Completer<List<FoundTv>>();
       await tester.pumpWidget(
         _app(
           client,
           controller,
-          discover: () async => _found(['10.0.0.5']),
-          pairingWatch: fake.watch,
+          discover: () => switch (++calls) {
+            1 => first.future,
+            < 4 => Future.value(const []),
+            _ => lateTv.future,
+          },
         ),
       );
       await tester.pump();
-      await tester.pump();
+      expect(find.text('Searching for TVs on your network…'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
 
-      await tester.tap(find.text('TV'));
+      first.complete(const []);
       await tester.pump();
-      expect(find.text('Connecting…'), findsOneWidget);
-      expect(find.byTooltip('Settings'), findsNothing);
+      await tester.pump();
+      expect(find.text('No TVs found on this network'), findsOneWidget);
+      expect(find.text('Search again'), findsOneWidget);
+      expect(find.text('Enter IP manually'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
+      // Only for phones with a blaster
+      expect(find.text(irLink), findsNothing);
+
+
+      lateTv.complete(_found(['10.0.0.5']));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('10.0.0.5'), findsOneWidget);
     });
-  });
 
-  group('IR-only skip', () {
-    const link = 'Skip, use the IR service remote';
-
-    testWidgets('shows on IR phones and opens the service remote', (
+    testWidgets('the IR skip shows on IR phones and opens the service remote', (
       tester,
     ) async {
       final (client, controller) = await _harness();
@@ -216,55 +206,13 @@ void main() {
       await tester.pump();
       await tester.pump();
 
-      expect(find.text(link), findsOneWidget);
-      await tester.tap(find.text(link));
+      expect(find.text(irLink), findsOneWidget);
+      await tester.tap(find.text(irLink));
       await tester.pumpAndSettle();
       expect(find.byType(SetupScreen), findsNothing);
     });
 
-    testWidgets('hidden without an IR blaster and in add mode', (
-      tester,
-    ) async {
-      final (client, controller) = await _harness();
-      await tester.pumpWidget(
-        _app(client, controller, discover: () async => const []),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(link), findsNothing);
-
-      await tester.pumpWidget(
-        _app(
-          client,
-          controller,
-          discover: () async => const [],
-          hasIr: true,
-          addMode: true,
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text(link), findsNothing);
-    });
-  });
-
-  group('discovery states', () {
-    testWidgets('empty result shows "No TVs found" and manual-IP entry', (
-      tester,
-    ) async {
-      final (client, controller) = await _harness();
-      await tester.pumpWidget(
-        _app(client, controller, discover: () async => const []),
-      );
-      await tester.pump();
-      await tester.pump();
-
-      expect(find.text('No TVs found on this network'), findsOneWidget);
-      expect(find.text('Search again'), findsOneWidget);
-      expect(find.text('Enter IP manually'), findsOneWidget);
-    });
-
-    testWidgets('an empty first round is retried before giving up', (
+    testWidgets('empty first rounds are retried before giving up', (
       tester,
     ) async {
       final (client, controller) = await _harness();
@@ -273,68 +221,16 @@ void main() {
         _app(
           client,
           controller,
-          discover: () async => ++calls < 3 ? const [] : _found(['10.0.0.5']),
+          discover: () async => ++calls < 3 ? const [] : _found(['10.0.0.5', '10.0.0.6']),
         ),
       );
       await tester.pump();
       await tester.pump();
 
       expect(calls, 3);
-      expect(find.text('10.0.0.5'), findsOneWidget);
-    });
-
-    testWidgets('"No TVs found" keeps scanning and fills in a late TV', (
-      tester,
-    ) async {
-      final (client, controller) = await _harness();
-      var calls = 0;
-      final lateTv = Completer<List<FoundTv>>();
-      await tester.pumpWidget(
-        _app(
-          client,
-          controller,
-          discover: () => ++calls < 4 ? Future.value(const []) : lateTv.future,
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('No TVs found on this network'), findsOneWidget);
-
-      lateTv.complete(_found(['10.0.0.5']));
-      await tester.pump();
-      await tester.pump();
-      expect(find.text('10.0.0.5'), findsOneWidget);
-    });
-
-    testWidgets('one result shows "TV FOUND" (singular) and the row', (
-      tester,
-    ) async {
-      final (client, controller) = await _harness();
-      await tester.pumpWidget(
-        _app(client, controller, discover: () async => _found(['10.0.0.5'])),
-      );
-      await tester.pump();
-      await tester.pump();
-
-      expect(find.text('TV FOUND'), findsOneWidget);
-      expect(find.text('TV'), findsOneWidget);
-      expect(find.text('10.0.0.5'), findsOneWidget);
-    });
-
-    testWidgets('two results show "TVS FOUND" (plural)', (tester) async {
-      final (client, controller) = await _harness();
-      await tester.pumpWidget(
-        _app(
-          client,
-          controller,
-          discover: () async => _found(['10.0.0.5', '10.0.0.6']),
-        ),
-      );
-      await tester.pump();
-      await tester.pump();
-
       expect(find.text('TVS FOUND'), findsOneWidget);
-      expect(find.text('TV'), findsNWidgets(2));
+      expect(find.text('10.0.0.5'), findsOneWidget);
+      expect(find.text('10.0.0.6'), findsOneWidget);
     });
   });
 
@@ -355,11 +251,15 @@ void main() {
       await tester.pump();
       await tester.pump();
 
+      expect(find.text('TV FOUND'), findsOneWidget);
+      expect(find.text('10.0.0.5'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsOneWidget);
       await tester.tap(find.text('TV'));
       await tester.pump();
 
       expect(find.text('Connecting…'), findsOneWidget);
       expect(fake.watchedIp, '10.0.0.5');
+      expect(find.byTooltip('Settings'), findsNothing);
 
       fake.onPromptShown!();
       await tester.pump();
@@ -488,14 +388,18 @@ void main() {
       },
     );
 
-    testWidgets('add mode parks the live prefs and restores them on back-out', (
+    testWidgets('add mode has no gear or IR skip, parks the live prefs and restores them on back-out', (
       tester,
     ) async {
       final (client, controller) = await _harness(saved);
       await tester.pumpWidget(
-        _app(client, controller, discover: () async => const [], addMode: true),
+        _app(client, controller, discover: () async => const [], hasIr: true, addMode: true),
       );
       await tester.pump();
+      await tester.pump();
+      expect(find.text('No TVs found on this network'), findsOneWidget);
+      expect(find.byTooltip('Settings'), findsNothing);
+      expect(find.text('Skip, use the IR service remote'), findsNothing);
       expect(client.prefs.tvIp, '');
 
       await tester.pumpWidget(const SizedBox());
