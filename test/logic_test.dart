@@ -13,6 +13,8 @@ import 'logic/input_choices.dart' as input_choices;
 import 'logic/ir.dart' as ir;
 import 'logic/keyboard_logic.dart' as keyboard_logic;
 import 'logic/keyboard_session.dart' as keyboard_session;
+import 'logic/layout_math.dart' as layout_math;
+import 'logic/layout_store.dart' as layout_store;
 import 'logic/level_follow.dart' as level_follow;
 import 'logic/level_writes.dart' as level_writes;
 import 'logic/mac.dart' as mac;
@@ -30,6 +32,8 @@ void main() {
   group('ir', ir.main);
   group('keyboard_logic', keyboard_logic.main);
   group('keyboard_session', keyboard_session.main);
+  group('layout_math', layout_math.main);
+  group('layout_store', layout_store.main);
   group('level_follow', level_follow.main);
   group('level_writes', level_writes.main);
   group('mac', mac.main);
