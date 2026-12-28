@@ -1,13 +1,14 @@
-<img src="screenshots/banner.png" width="100%" alt="LG Power. A remote for LG webOS TVs.">
+<img src="screenshots/banner.png" width="100%" alt="The whole remote. One screen.">
 
-# LG Power (Flutter)
+# Tiny TV Remote
 
-Cross-platform port of [LG Power](https://github.com/Nicsilver/LGPower), a remote for LG webOS TVs.
-Same features as the Android app (Wi-Fi control over the webOS protocol, Wake-on-LAN power on,
-touchpad, keyboard, app shortcuts, themes, IR service remote on Android phones with a blaster),
-built with Flutter so it also runs on iPhone.
+A free remote for LG TVs running webOS, for iPhone. It also runs on Android. No ads, nothing tracked.
 
-Free, no ads, nothing tracked. Talks only to the TV on your own network.
+[Website](https://gniststudio.com/tinyremote/) | [Support](https://gniststudio.com/tinyremote/support/) | [TestFlight beta](https://testflight.apple.com/join/mdTaUyVH)
+
+It controls the TV over Wi-Fi with the webOS protocol and talks only to the TV on your own network.
+It has Wake-on-LAN power on, a touchpad, a keyboard, app shortcuts and themes, plus an IR service
+remote on Android phones with a blaster. I built it with Flutter.
 
 <p align="center">
   <img src="screenshots/01_main_dark.png" width="24%" alt="The whole remote. One screen.">
@@ -22,7 +23,6 @@ Free, no ads, nothing tracked. Talks only to the TV on your own network.
   <img src="screenshots/08_pickers.png" width="24%" alt="Picture and sound modes, one tap.">
 </p>
 
-<p align="center">
-  <a href="https://www.youtube.com/watch?v=PsDJb3oJZoY"><img src="screenshots/teaser.webp" width="80%" alt="LG Power in action"></a><br>
-  <a href="https://www.youtube.com/watch?v=PsDJb3oJZoY">Watch the 30 second promo with sound</a>
-</p>
+The Android version on Google Play is a separate app with its own repo: [Nicsilver/LGPower](https://github.com/Nicsilver/LGPower).
+
+I am not affiliated with LG Electronics, and neither is this app.
