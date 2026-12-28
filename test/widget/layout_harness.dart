@@ -153,6 +153,17 @@ Future<void> pumpApp(
   await tester.pump(const Duration(milliseconds: 100));
 }
 
+/// Route and sheet transitions; the svg icons and the spotlight never "settle".
+/// Two long frames cover the longest route transition.
+Future<void> settle(WidgetTester tester) async {
+  await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 5)));
+  await tester.pump();
+  for (var i = 0; i < 2; i++) {
+    await tester.pump(const Duration(milliseconds: 400));
+  }
+  await tester.pump(const Duration(milliseconds: 20));
+}
+
 /// Takes the screen down so the timers it left are cancelled.
 Future<void> unmount(WidgetTester tester) async {
   await tester.pumpWidget(const SizedBox.shrink());
