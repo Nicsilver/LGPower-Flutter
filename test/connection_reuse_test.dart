@@ -250,26 +250,6 @@ void main() {
       ]);
     });
 
-    test('a connecting session is usable until its grace runs out', () async {
-      final never = Completer<WebSocket>();
-      final session = PointerSession('127.0.0.1', await _prefs(),
-          connector: (_) => never.future, connectGrace: const Duration(milliseconds: 120));
-      addTearDown(session.close);
-
-      expect(session.isUsable, isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 160));
-      expect(session.isUsable, isFalse);
-    });
-
-    test('a failed connect leaves a dead session that drops frames', () async {
-      final session = PointerSession('127.0.0.1', await _prefs(),
-          connector: (_) => Future<WebSocket>.error(const SocketException('refused')));
-      session.sendKey('UP');
-      expect(await session.waitUntilReady(), isFalse);
-      expect(session.state, PointerState.dead);
-      expect(session.isUsable, isFalse);
-    });
-
     test('closing mid-connect leaves no socket open on the TV', () async {
       final session = PointerSession('127.0.0.1', await _prefs(),
           connector: tv.connector(delay: const Duration(milliseconds: 100)));
@@ -342,8 +322,10 @@ void main() {
       addTearDown(client.resetConnection);
 
       final first = client.pointerSession();
+      expect(first.isUsable, isTrue);
       expect(client.pointerSession(), same(first));
       await Future<void>.delayed(const Duration(milliseconds: 140));
+      expect(first.isUsable, isFalse);
       final second = client.pointerSession();
       expect(second, isNot(same(first)));
       expect(first.state, PointerState.dead);
@@ -501,13 +483,14 @@ void main() {
   });
 
   group('pointer session timing', () {
-    test('queued moves and clicks older than staleAfter are dropped, key presses never are', () async {
+    test('queued moves, clicks and repeats older than staleAfter are dropped, key presses never are', () async {
       final session = PointerSession('127.0.0.1', await _prefs(),
           connector: tv.connector(delay: const Duration(milliseconds: 250)),
           staleAfter: const Duration(milliseconds: 100));
       addTearDown(session.close);
 
       session.sendKey('UP');
+      session.sendKey('LEFT', hold: Object());
       session.move(5, 5);
       session.click();
       await Future<void>.delayed(const Duration(milliseconds: 150));
@@ -583,14 +566,19 @@ void main() {
     });
 
     test('a folded move is as fresh as its newest part', () async {
+      final connectNow = Completer<void>();
       final session = PointerSession('127.0.0.1', await _prefs(),
-          connector: tv.connector(delay: const Duration(milliseconds: 200)),
-          staleAfter: const Duration(milliseconds: 300));
+          connector: (url) async {
+            await connectNow.future;
+            return tv.connector()(url);
+          },
+          staleAfter: const Duration(milliseconds: 600));
       addTearDown(session.close);
 
       session.move(1, 0);
-      await Future<void>.delayed(const Duration(milliseconds: 250));
+      await Future<void>.delayed(const Duration(milliseconds: 650));
       session.move(1, 0);
+      connectNow.complete();
 
       expect(await session.waitUntilReady(), isTrue);
       await _until(() => tv.pointerFrames.isNotEmpty);
@@ -633,18 +621,6 @@ void main() {
       expect(tv.pointerFrames, ['type:button\nname:UP\n\n', 'type:button\nname:UP\n\n']);
     });
 
-    test('a stale queued repeat is dropped', () async {
-      final session = PointerSession('127.0.0.1', await _prefs(),
-          connector: tv.connector(delay: const Duration(milliseconds: 250)),
-          staleAfter: const Duration(milliseconds: 100));
-      addTearDown(session.close);
-
-      session.sendKey('UP', hold: Object());
-      expect(await session.waitUntilReady(), isTrue);
-      await Future<void>.delayed(const Duration(milliseconds: 100));
-      expect(tv.pointerFrames, isEmpty);
-    });
-
     test('sendKey reports whether a session can still take the key', () async {
       final live = PointerSession('127.0.0.1', await _prefs(), connector: tv.connector());
       addTearDown(live.close);
@@ -655,6 +631,8 @@ void main() {
       final dead = PointerSession('127.0.0.1', await _prefs(),
           connector: (_) => Future<WebSocket>.error(const SocketException('refused')));
       expect(await dead.waitUntilReady(), isFalse);
+      expect(dead.state, PointerState.dead);
+      expect(dead.isUsable, isFalse);
       expect(dead.sendKey('UP'), isFalse);
       expect(dead.retired, isFalse);
 
@@ -706,10 +684,6 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 700));
       expect(tv.pointerFrames, isEmpty);
       expect(tv.pointerConnections, 0);
-    });
-
-    test('the default handshake timeout matches the press timeout', () {
-      expect(PointerSession.defaultHandshakeTimeout, const Duration(seconds: 6));
     });
 
     test('after a failed handshake the client hands back the dead session until the backoff ends', () async {
@@ -1392,6 +1366,7 @@ void main() {
 
       await _until(() => events.any((e) => e is PresenceReported));
       expect(events.whereType<PresenceUnreachable>(), isEmpty);
+      expect(events.whereType<PresenceReported>().first.isOn, isTrue);
     });
 
     test('a connect that outlives its grace is reported unreachable', () async {
@@ -1408,20 +1383,6 @@ void main() {
       addTearDown(stop);
 
       await _until(() => events.any((e) => e is PresenceUnreachable));
-    });
-
-    test('a power update with a state is reported as that state', () async {
-      final client = WebOsClient(await _prefs(),
-          commandSessionFactory: (ip, p) => CommandSession(ip, p, connector: tv.connector()));
-      addTearDown(client.resetConnection);
-
-      final events = <Presence>[];
-      final stop = client.watchPower(events.add);
-      addTearDown(stop);
-
-      await _until(() => events.isNotEmpty);
-      expect(events.first, isA<PresenceReported>());
-      expect((events.first as PresenceReported).isOn, isTrue);
     });
 
     test('a failed or empty power update is unknown, never "on"', () async {

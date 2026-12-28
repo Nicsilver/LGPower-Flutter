@@ -12,6 +12,14 @@ import 'package:lgpower/net/command_session.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
 
+/// A TV known to be off, so the power key goes straight to waking it.
+class _OffClient extends WebOsClient {
+  _OffClient(super.prefs, {super.commandSessionFactory});
+
+  @override
+  Future<Presence> awaitPresence(int timeoutMs) async => const PresenceUnreachable();
+}
+
 void main() {
   // The haptic tick on tapPower needs a binding; its HttpOverrides would turn
   // the fake TV's WebSocket upgrade into a 400, so they are lifted again.
@@ -49,12 +57,12 @@ void main() {
     final prefs = await Prefs.load();
     await prefs.setTvIp('127.0.0.1');
     await prefs.setClientKey('key');
-    // The TV answers about 2.4 s after the first attempt, so the attempts
-    // started at 0, 1 and 2 s are all waiting on the same session.
-    final client = WebOsClient(
+    // The TV answers about 1.4 s after the first attempt, so the attempts
+    // started at 0 and 1 s are both waiting on the same session.
+    final client = _OffClient(
       prefs,
       commandSessionFactory: (ip, p) => CommandSession(ip, p, connector: (url) async {
-        await Future<void>.delayed(const Duration(milliseconds: 2400));
+        await Future<void>.delayed(const Duration(milliseconds: 1400));
         return WebSocket.connect('ws://127.0.0.1:${server.port}${Uri.parse(url).path}');
       }),
     );

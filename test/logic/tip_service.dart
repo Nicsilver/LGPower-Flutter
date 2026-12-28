@@ -6,7 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/tip_service.dart';
 
-import 'widget/fake_tip_store.dart';
+import '../widget/fake_tip_store.dart';
 
 Future<(TipService, FakeTipStore, Prefs)> _service({FakeTipStore? store}) async {
   SharedPreferences.setMockInitialValues({});

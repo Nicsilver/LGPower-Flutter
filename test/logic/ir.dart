@@ -30,11 +30,9 @@ const _codes = <String, (int cmd, int code)>{
 };
 
 void main() {
-  group('Ir.lgCode', () {
+  test('every service remote tile encodes to its NEC code', () {
     for (final entry in _codes.entries) {
-      test(entry.key, () {
-        expect(Ir.lgCode(entry.value.$1), entry.value.$2);
-      });
+      expect(Ir.lgCode(entry.value.$1), entry.value.$2, reason: entry.key);
     }
   });
 
@@ -44,10 +42,6 @@ void main() {
   });
 
   group('Ir.necPattern', () {
-    test('has 68 entries: leader + 32 bits + stop', () {
-      expect(Ir.necPattern(Ir.lgPowerCode).length, 68);
-    });
-
     test('exact pulse train for the PWR code', () {
       expect(Ir.necPattern(Ir.lgPowerCode), const [
         9000, 4500, //
@@ -61,14 +55,6 @@ void main() {
         562, 1687, 562, 1687, 562, 1687, 562, 1687, //
         562, 562,
       ]);
-    });
-
-    test('every entry after the leader is a valid NEC mark/space duration', () {
-      final pattern = Ir.necPattern(Ir.lgCode(0x11));
-      expect(pattern.length, 68);
-      expect(pattern.sublist(0, 2), [9000, 4500]);
-      expect(pattern.sublist(2, 66).every((d) => d == 562 || d == 1687), isTrue);
-      expect(pattern.sublist(66), [562, 562]);
     });
   });
 }

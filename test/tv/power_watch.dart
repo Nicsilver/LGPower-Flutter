@@ -197,7 +197,7 @@ void main() {
     await _until(() => tv.powerAsks >= 2);
     tv.silent = true;
     tv.refusing = true;
-    await _until(() => events.last is PresenceUnreachable);
+    await _until(() => events.lastOrNull is PresenceUnreachable);
   });
 
   test('a hang-up straight after the confirming answer is not left on', () async {

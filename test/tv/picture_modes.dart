@@ -245,9 +245,11 @@ void main() {
   Future<List<String>> opened(WebOsClient client) async =>
       [for (final m in (await client.getPicturePickerState()).$2) m.$1];
 
-  test('a hello that never answers is asked only once per run', () async {
-    final (tv, client) = await fakeTv(null);
+  test('connect and hello share one wait, and a hello that never answers is asked only once per run', () async {
+    final (tv, client) = await fakeTv(null, connectDelay: const Duration(milliseconds: 1500));
+    final taken = Stopwatch()..start();
     expect(await opened(client), modern);
+    expect(taken.elapsed, lessThan(const Duration(seconds: 3)));
     final again = Stopwatch()..start();
     expect(await opened(client), modern);
     expect(again.elapsed, lessThan(const Duration(seconds: 1)));
@@ -267,14 +269,6 @@ void main() {
     expect(await opened(client), y2026);
     expect(tv.hellos, 1);
     expect(client.prefs.getString('tv_os_${TvStore.activeId(client.prefs)}'), '11.1.0');
-  });
-
-  test('connect and hello share one wait', () async {
-    final (tv, client) = await fakeTv(null, connectDelay: const Duration(milliseconds: 1500));
-    final taken = Stopwatch()..start();
-    expect(await opened(client), modern);
-    expect(taken.elapsed, lessThan(const Duration(seconds: 3)));
-    expect(tv.hellos, 1);
   });
 
   test('another model on the same entry is asked again', () async {

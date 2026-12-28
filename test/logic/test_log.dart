@@ -23,9 +23,9 @@ void main() {
   });
 
   test('logging calls are inert without a native log', () {
-    expect(TestLog.nextSid('cmd'), 'cmd1');
-    expect(TestLog.nextSid('cmd'), 'cmd2');
-    expect(TestLog.nextSid('ptr'), 'ptr1');
+    expect(TestLog.nextSid('a'), 'a1');
+    expect(TestLog.nextSid('a'), 'a2');
+    expect(TestLog.nextSid('b'), 'b1');
     TestLog.key('ptr1', 1, 'sent', 'UP');
     TestLog.sock('cmd', 'cmd1', 'close', code: 1000);
   });

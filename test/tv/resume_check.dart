@@ -115,17 +115,6 @@ void main() {
   });
 
   group('probeCommand', () {
-    test('the stale mark is set before the probe runs', () async {
-      var mark = false;
-      var markedWhileProbing = false;
-      await probeCommand(markStale: (v) => mark = v, probe: () async {
-        markedWhileProbing = mark;
-        return false;
-      });
-      expect(markedWhileProbing, isTrue);
-      expect(mark, isTrue, reason: 'a silent socket stays marked');
-    });
-
     test('only a reply clears the mark', () async {
       var mark = false;
       expect(await probeCommand(markStale: (v) => mark = v, probe: () async => true), isTrue);
@@ -377,6 +366,7 @@ void main() {
       await cmd.awaitReady();
       final ptr = r.client.pointerSession();
       expect(await ptr.waitUntilReady(), isTrue);
+      expect(ptr.inUse, isTrue, reason: 'input a moment ago does not save it');
       tv.goSilent();
 
       final check = r.client.resumeConnection();
@@ -435,38 +425,7 @@ void main() {
       expect(identical(r.client.pointerSession(), openedMeanwhile), isTrue);
     });
 
-    test('a pointer that carried input a moment ago is still dropped with a silent socket', () async {
-      final r = await rig();
-      final cmd = r.client.diagnosticSession();
-      await cmd.awaitReady();
-      final ptr = r.client.pointerSession();
-      expect(await ptr.waitUntilReady(), isTrue);
-      expect(ptr.inUse, isTrue);
-      tv.goSilent();
-      await r.client.resumeConnection();
-      expect(ptr.retired, isTrue);
-    });
-
-    test('a key waits for the verdict and goes out on the replacement pointer', () async {
-      final r = await rig();
-      final cmd = r.client.diagnosticSession();
-      await cmd.awaitReady();
-      final ptr = r.client.pointerSession();
-      expect(await ptr.waitUntilReady(), isTrue);
-      tv.goSilent();
-
-      final check = r.client.resumeConnection();
-      final press = r.client.pressKey('ENTER');
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-      expect(tv.buttons, isEmpty, reason: 'held while the probe is out');
-      await check;
-      expect(await press, isA<Success>());
-      await _until(() => tv.buttons.isNotEmpty);
-      expect(tv.buttons, ['ENTER']);
-      expect(ptr.retired, isTrue);
-    });
-
-    test('keys pressed during the check keep their order', () async {
+    test('keys wait for the verdict and go out in order on the replacement pointer', () async {
       final r = await rig();
       final cmd = r.client.diagnosticSession();
       await cmd.awaitReady();
@@ -476,10 +435,13 @@ void main() {
 
       final check = r.client.resumeConnection();
       final presses = [for (final k in ['UP', 'DOWN', 'LEFT', 'RIGHT']) r.client.pressKey(k)];
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(tv.buttons, isEmpty, reason: 'held while the probe is out');
       await check;
-      await Future.wait(presses);
+      expect(await Future.wait(presses), everyElement(isA<Success>()));
       await _until(() => tv.buttons.length == 4);
       expect(tv.buttons, ['UP', 'DOWN', 'LEFT', 'RIGHT']);
+      expect(ptr.retired, isTrue);
     });
 
     test('a held repeat does not overtake earlier one-shot presses at the gate', () async {

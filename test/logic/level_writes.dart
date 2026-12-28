@@ -13,7 +13,7 @@ import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/ui/main/level_writes.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
 
-import 'widget/main_screen_test.dart' show FakeWebOsClient;
+import '../widget/main_screen_test.dart' show FakeWebOsClient;
 
 /// A TV that applies and answers a level when a test finishes the write, in
 /// whatever order.
