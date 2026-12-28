@@ -86,7 +86,6 @@ Future<_Tv> _open(
   String theme = 'dark',
   Size size = const Size(390, 844),
   double keyboard = 0,
-  double textScale = 1,
   Future<void> Function(Prefs)? before,
   void Function(_Tv)? setUp,
 }) async {
@@ -94,7 +93,6 @@ Future<_Tv> _open(
   tester.view.devicePixelRatio = 2;
   tester.view.viewInsets = FakeViewPadding(bottom: keyboard * 2);
   tester.view.padding = const FakeViewPadding(top: 40);
-  tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.view.reset);
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
   _clipboard = null;
@@ -192,8 +190,8 @@ String _icon(WidgetTester tester, String key) => tester
 
 void main() {
   group('Type and send', () {
-    testWidgets('is the first mode; the empty field has the keys and the hint', (tester) async {
-      await _open(tester);
+    testWidgets('is the first mode; writes on the phone, sends once and keeps the sheet', (tester) async {
+      final tv = await _open(tester);
       expect(find.text('Type and send'), findsOneWidget);
       expect(find.text('Direct'), findsOneWidget);
       expect(find.text('Type here…'), findsOneWidget);
@@ -203,10 +201,7 @@ void main() {
       expect(_key('keyboard_tv'), findsNothing);
       expect(_config['inputAction'], 'TextInputAction.send');
       expect(_config['autocorrect'], isTrue);
-    });
 
-    testWidgets('writes on the phone, sends once and keeps the sheet', (tester) async {
-      final tv = await _open(tester);
       await _type(tester, 'stranger things');
       expect(find.text('Type here…'), findsNothing);
       expect(tv.calls, isEmpty);
@@ -217,10 +212,9 @@ void main() {
       expect(find.byType(KeyboardSheet), findsOneWidget);
       expect(_raw(tester), ' ');
       expect(find.text('Type here…'), findsOneWidget);
-    });
 
-    testWidgets('Send is the button too, and a second tap right after presses nothing', (tester) async {
-      final tv = await _open(tester);
+      tv.calls.clear();
+      await tester.pump(const Duration(seconds: 1));
       await _type(tester, 'abc');
       await _tap(tester, 'keyboard_send');
       await _tap(tester, 'keyboard_enter');
@@ -250,11 +244,13 @@ void main() {
   });
 
   group('Direct', () {
-    testWidgets('is remembered, types each change and turns the keyboard plain', (tester) async {
+    testWidgets('is remembered, types each change, turns the keyboard plain and keeps the draft', (tester) async {
       final tv = await _open(tester);
+      await _type(tester, 'draft');
       tester.testTextInput.log.clear();
       await _tap(tester, 'keyboard_mode_direct');
       await tester.pump(const Duration(milliseconds: 100));
+      expect(_raw(tester), ' ');
       expect(tv.prefs.getString('keyboard_mode'), 'direct');
       // A new connection, with the keyboard never sent away
       final methods = [for (final c in tester.testTextInput.log) c.method];
@@ -275,37 +271,47 @@ void main() {
       expect(tv.field, 'the ');
       expect(_key('keyboard_enter'), findsOneWidget);
       expect(_key('keyboard_send'), findsNothing);
+
+      await _tap(tester, 'keyboard_mode_send');
+      expect(_raw(tester), ' draft');
+      expect(tv.field, 'the ');
     });
 
-    testWidgets('iOS asks for no suggestions', (tester) async {
-      await _open(tester, mode: 'direct');
-      expect(_config['enableSuggestions'], isFalse);
-      expect(_config['autocorrect'], isFalse);
-    }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-    testWidgets('double space to full stop goes through as a delete and an insert', (tester) async {
+    testWidgets('autocorrection, swiping, dictation, composing and emoji end up as written', (tester) async {
       final tv = await _open(tester, mode: 'direct');
+      Future<void> startOver() async {
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pump();
+        expect(_raw(tester), ' ');
+        tv.field = '';
+        tv.calls.clear();
+      }
+
+      // Double space to a full stop
       await _type(tester, 'hello');
       await _type(tester, ' ');
       await _backspace(tester);
       await _type(tester, '. ');
       expect(tv.field, 'hello. ');
-    });
 
-    testWidgets('swiped words and revised dictation end up as written', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
+      await startOver();
       await _platform(tester, ' stranger ');
       await _platform(tester, ' stranger things ');
       await _platform(tester, ' Stranger Things.');
       expect(tv.field, 'Stranger Things.');
-    });
 
-    testWidgets('a composed syllable waits for its commit, which changes no text', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
+      // A composed syllable waits for its commit, which changes no text
+      await startOver();
       await _platform(tester, ' 하', composing: const TextRange(start: 1, end: 2));
       expect(tv.calls, isEmpty);
       await _platform(tester, ' 하');
       expect(tv.field, '하');
+
+      await startOver();
+      await _type(tester, 'a👨‍👩‍👧');
+      await _platform(tester, ' a');
+      expect(tv.calls.last, 'delete 1');
+      expect(tv.field, 'a');
     });
 
     testWidgets('a held Backspace stops where the echo empties', (tester) async {
@@ -322,8 +328,10 @@ void main() {
       expect(tv.calls.length, 4);
     });
 
-    testWidgets('on iOS a held Backspace needs a longer pause to go on', (tester) async {
+    testWidgets('on iOS there are no suggestions, and a held Backspace needs a longer pause to go on', (tester) async {
       final tv = await _open(tester, mode: 'direct');
+      expect(_config['enableSuggestions'], isFalse);
+      expect(_config['autocorrect'], isFalse);
       await _type(tester, 'a');
       await _backspace(tester);
       for (final ms in [600, 100, 500]) {
@@ -335,14 +343,6 @@ void main() {
       await _backspace(tester);
       expect(tv.calls.length, 3);
     }, variant: TargetPlatformVariant.only(TargetPlatform.iOS));
-
-    testWidgets('a DEL key on the empty field deletes once, on the TV only', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
-      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
-      await tester.pump();
-      expect(tv.calls, ['delete 1']);
-      expect(_raw(tester), ' ');
-    });
 
     testWidgets('a held DEL key goes by its own event times', (tester) async {
       final tv = await _open(tester, mode: 'direct');
@@ -376,8 +376,14 @@ void main() {
       expect(tv.calls.length, 3);
     });
 
-    testWidgets('Enter by key, and a newline from the keyboard', (tester) async {
+    testWidgets('DEL and Enter by key; a typed line break is Enter, a pasted one a space', (tester) async {
       final tv = await _open(tester, mode: 'direct');
+      await tester.sendKeyEvent(LogicalKeyboardKey.backspace);
+      await tester.pump();
+      expect(tv.calls, ['delete 1']);
+      expect(_raw(tester), ' ');
+
+      tv.calls.clear();
       await _type(tester, 'ab');
       await tester.sendKeyEvent(LogicalKeyboardKey.enter);
       await tester.pump();
@@ -387,25 +393,28 @@ void main() {
       expect(tv.calls.last, 'enter');
       expect(tv.calls.length, 3);
       expect(_raw(tester), ' ');
-    });
 
-    testWidgets('a line break committed with the composing word is Enter', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
+      // Committed together with the composing word
+      tv.calls.clear();
       await _platform(tester, ' ok', composing: const TextRange(start: 1, end: 3));
       await _platform(tester, ' ok\n');
       expect(tv.calls, ['text "ok"', 'enter']);
-    });
 
-    testWidgets('a pasted line break is a space, never Enter', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
+      tv.calls.clear();
       await _type(tester, 'one\ntwo\n');
       expect(tv.calls, ['text "one two "']);
       expect(_raw(tester), ' one two ');
     });
 
-    testWidgets('no field on the TV: the hint, then the echo is dropped', (tester) async {
+    testWidgets('a jump to another field clears the echo, no field shows the hint and drops it', (tester) async {
       final tv = await _open(tester, mode: 'direct');
       tv.focus(KeyboardFocus.focused);
+      await _type(tester, 'abc');
+      tv.focus(KeyboardFocus.focused, moved: true);
+      await tester.pump();
+      expect(_raw(tester), ' ');
+      expect(tv.calls, ['text "abc"']);
+
       await _type(tester, 'abc');
       tv.focus(KeyboardFocus.none);
       await tester.pump();
@@ -416,35 +425,6 @@ void main() {
       tv.focus(KeyboardFocus.focused);
       await tester.pump();
       expect(find.text(keyboardNoFocusHint), findsNothing);
-    });
-
-    testWidgets('a jump to another field clears the echo', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
-      tv.focus(KeyboardFocus.focused);
-      await _type(tester, 'abc');
-      tv.focus(KeyboardFocus.focused, moved: true);
-      await tester.pump();
-      expect(_raw(tester), ' ');
-      expect(tv.calls, ['text "abc"']);
-    });
-
-    testWidgets('an emoji goes in the presses the TV needs', (tester) async {
-      final tv = await _open(tester, mode: 'direct');
-      await _type(tester, 'a👨‍👩‍👧');
-      await _platform(tester, ' a');
-      expect(tv.calls.last, 'delete 1');
-      expect(tv.field, 'a');
-    });
-
-    testWidgets('switching back keeps the draft', (tester) async {
-      final tv = await _open(tester);
-      await _type(tester, 'draft');
-      await _tap(tester, 'keyboard_mode_direct');
-      expect(_raw(tester), ' ');
-      await _type(tester, 'x');
-      await _tap(tester, 'keyboard_mode_send');
-      expect(_raw(tester), ' draft');
-      expect(tv.calls, ['text "x"']);
     });
   });
 
@@ -463,10 +443,8 @@ void main() {
       expect(held, greaterThanOrEqualTo(3));
       await tester.pump(const Duration(milliseconds: 500));
       expect(tv.calls.length, held);
-    });
 
-    testWidgets('a hold clears what the TV reports', (tester) async {
-      final tv = await _open(tester);
+      tv.calls.clear();
       tv.textLength = 7;
       await tester.longPress(_key('keyboard_backspace'));
       await tester.pump(const Duration(milliseconds: 500));
@@ -481,15 +459,10 @@ void main() {
       final before = editable.getLocalRectForCaret(const TextPosition(offset: 0)).left;
       final after = editable.getLocalRectForCaret(const TextPosition(offset: 1)).left;
       expect(after, moreOrLessEquals(before, epsilon: 0.5));
-    });
 
-    testWidgets('is not read out, and the empty field reads the hint', (tester) async {
-      final semantics = tester.ensureSemantics();
-      await _open(tester);
       expect(tester.getSemantics(find.byType(EditableText)).value, 'Type here…');
       await _type(tester, 'ab');
       expect(tester.getSemantics(find.byType(EditableText)).value, 'ab');
-      semantics.dispose();
     });
 
     testWidgets('cannot be selected, cut, copied or passed by the caret', (tester) async {
@@ -527,12 +500,10 @@ void main() {
       await tester.testTextInput.receiveAction(TextInputAction.send);
       await tester.pump();
       expect(tv.calls, ['text "the"']);
-    });
 
-    testWidgets('deleted in front of typed text is nothing for the TV', (tester) async {
-      final tv = await _open(tester);
-      await _type(tester, ' lead');
       // A leading space of the user's own, with the caret between it and the unseen one
+      tv.calls.clear();
+      await _type(tester, ' lead');
       await _platform(tester, '  lead', caret: 1);
       await _backspace(tester);
       expect(_raw(tester), '  lead');
@@ -573,6 +544,10 @@ void main() {
       await _tap(tester, 'keyboard_send');
       expect(tv.calls, ['search "cats"']);
       expect(find.text(keyboardLinkLine), findsOneWidget);
+
+      tv.openResult = const CmdError('SocketException: refused', unreachable: true);
+      await _tap(tester, 'keyboard_send');
+      expect(find.text("Can't reach the TV"), findsOneWidget);
     });
 
     testWidgets('a new software version brings typing back', (tester) async {
@@ -587,24 +562,14 @@ void main() {
     });
   });
 
-  group('the TV is off or gone', () {
-    testWidgets('nothing is typed and the draft stays', (tester) async {
-      final tv = await _open(tester);
-      tv.off = true;
-      await _type(tester, 'draft');
-      await _tap(tester, 'keyboard_send');
-      expect(tv.calls, isEmpty);
-      expect(find.text('The TV is off'), findsOneWidget);
-      expect(_raw(tester), ' draft');
-    });
-
-    testWidgets('a connection error reads plainly', (tester) async {
-      final tv = await _open(tester, refused: true);
-      tv.openResult = const CmdError('SocketException: refused', unreachable: true);
-      await _type(tester, 'cats');
-      await _tap(tester, 'keyboard_send');
-      expect(find.text("Can't reach the TV"), findsOneWidget);
-    });
+  testWidgets('with the TV off nothing is typed and the draft stays', (tester) async {
+    final tv = await _open(tester);
+    tv.off = true;
+    await _type(tester, 'draft');
+    await _tap(tester, 'keyboard_send');
+    expect(tv.calls, isEmpty);
+    expect(find.text('The TV is off'), findsOneWidget);
+    expect(_raw(tester), ' draft');
   });
 
   group('lifetime', () {
@@ -636,29 +601,32 @@ void main() {
   });
 
   group('layout', () {
-    for (final mode in ['send', 'direct']) {
-      for (final scale in [1.0, 1.35, 2.0, 3.1]) {
-        testWidgets('fits a small iPhone above its keyboard, $mode at ${scale}x', (tester) async {
-          final tv = await _open(tester,
-              mode: mode,
-              theme: 'light',
-              size: const Size(375, 667),
-              keyboard: 300,
-              textScale: scale);
-          tv.focus(KeyboardFocus.none);
+    testWidgets('fits a small iPhone above its keyboard in both modes and all text sizes', (tester) async {
+      final tv = await _open(tester, theme: 'light', size: const Size(375, 667), keyboard: 300);
+      final theme = await tester.runAsync(() => ThemeManager.loadTheme('light'));
+      expect(tester.widget<Material>(_key('keyboard_card')).color, theme!.circleBtnBg);
+      expect(tester.widget<Material>(_key('keyboard_mode_send')).color, theme.btnAccentBg);
+      expect(tester.widget<Material>(_key('keyboard_mode_direct')).color, Colors.transparent);
+      tv.focus(KeyboardFocus.none);
+      for (final (mode, hint) in [('send', 'Type here…'), ('direct', 'Waiting for a text field')]) {
+        await _tap(tester, 'keyboard_mode_$mode');
+        for (final scale in [1.0, 1.35, 2.0, 3.1]) {
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
           await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull);
-          expect(find.text('Type and send'), findsOneWidget);
-          expect(find.text('Direct'), findsOneWidget);
-          expect(_key('keyboard_backspace'), findsOneWidget);
-          expect(tester.getRect(_key('keyboard_enter')).bottom, lessThanOrEqualTo(367));
-          final hint = mode == 'send' ? 'Type here…' : 'Waiting for a text field';
+          final reason = '$mode at ${scale}x';
+          expect(tester.takeException(), isNull, reason: reason);
+          expect(find.text('Type and send'), findsOneWidget, reason: reason);
+          expect(find.text('Direct'), findsOneWidget, reason: reason);
+          expect(tester.getRect(_key('keyboard_enter')).bottom, lessThanOrEqualTo(367), reason: reason);
           // Shrunk to the room there is, not cut off
-          expect(tester.getRect(find.text(hint)).right,
-              lessThanOrEqualTo(tester.getRect(_key('keyboard_backspace')).left + 0.5));
-        });
+          expect(
+            tester.getRect(find.text(hint)).right,
+            lessThanOrEqualTo(tester.getRect(_key('keyboard_backspace')).left + 0.5),
+            reason: reason,
+          );
+        }
       }
-    }
+    });
 
     testWidgets('long text stays on one line', (tester) async {
       await _open(tester, size: const Size(375, 667), keyboard: 300);
@@ -670,14 +638,6 @@ void main() {
       expect(last.top, moreOrLessEquals(first.top, epsilon: line / 2));
       expect(last.left, greaterThan(375));
       expect(tester.takeException(), isNull);
-    });
-
-    testWidgets('the light theme paints the card and the picked mode from the theme', (tester) async {
-      await _open(tester, theme: 'light');
-      final theme = await tester.runAsync(() => ThemeManager.loadTheme('light'));
-      expect(tester.widget<Material>(_key('keyboard_card')).color, theme!.circleBtnBg);
-      expect(tester.widget<Material>(_key('keyboard_mode_send')).color, theme.btnAccentBg);
-      expect(tester.widget<Material>(_key('keyboard_mode_direct')).color, Colors.transparent);
     });
   });
 }

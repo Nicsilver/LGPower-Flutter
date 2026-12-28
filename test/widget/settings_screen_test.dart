@@ -6,11 +6,14 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:in_app_purchase/in_app_purchase.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/core/right_pill.dart';
+import 'package:lgpower/core/tip_service.dart';
 import 'package:lgpower/core/tv_store.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/theme/theme_manager.dart';
@@ -21,6 +24,7 @@ import 'package:lgpower/ui/settings/tv_detail_screen.dart';
 import 'package:lgpower/ui/widgets/app_switch.dart';
 import 'package:lgpower/ui/widgets/buttons.dart';
 
+import 'fake_tip_store.dart';
 import 'fake_path_provider.dart';
 
 Future<(Prefs, WebOsClient, AppThemeController)> _harness() async {
@@ -42,35 +46,78 @@ Widget _app(
   );
 }
 
+const _packageInfoChannel = MethodChannel('dev.fluttercommunity.plus/package_info');
+
+Future<TipService> _pumpSettings(
+  WidgetTester tester, {
+  bool tipsOffered = true,
+  FakeTipStore? store,
+  Map<String, Object> prefValues = const {},
+}) async {
+  SharedPreferences.setMockInitialValues(prefValues);
+  final prefs = await Prefs.load();
+  final controller = await AppThemeController.load();
+  final fake = store ?? FakeTipStore();
+  final service = TipService(prefs: prefs, store: fake);
+  addTearDown(service.dispose);
+  await service.start();
+
+  tester.view.physicalSize = const Size(412, 915);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+
+  await tester.pumpWidget(
+    AppTheme(
+      controller: controller,
+      child: MaterialApp(
+        builder: (context, child) => TipScope(service: tipsOffered ? service : null, child: child!),
+        home: SettingsScreen(client: WebOsClient(prefs)),
+      ),
+    ),
+  );
+  await tester.pump();
+  await tester.drag(find.byType(Scrollable).first, const Offset(0, -3000));
+  await tester.pump();
+  return service;
+}
+
 void main() {
   installFakePathProvider();
 
   group('CONTROLS switches', () {
-    testWidgets('tapping a row title or empty space flips the switch once', (
+    testWidgets('a tap on the title, subtitle, empty space or switch flips the switch once and saves it', (
       tester,
     ) async {
-      SharedPreferences.setMockInitialValues({});
+      SharedPreferences.setMockInitialValues({'brightness_swipe': false});
       final (prefs, client, controller) = await _harness();
       await tester.pumpWidget(_app(client, controller));
       await tester.pump();
 
-      bool padValue() =>
-          (tester.widget(find.byType(AppSwitch).at(1)) as AppSwitch).value;
+      bool shown(int i) => tester.widget<AppSwitch>(find.byType(AppSwitch).at(i)).value;
+      Future<void> tap(Finder finder) async {
+        await tester.tap(finder);
+        await tester.pump();
+      }
 
-      expect(padValue(), isFalse);
-      await tester.tap(find.text('Touchpad instead of D-pad'));
-      await tester.pump();
-      expect(padValue(), isTrue);
-      expect(prefs.padInsteadOfDpad, isTrue);
+      // Touchpad instead of D-pad, off by default
+      expect((shown(1), prefs.padInsteadOfDpad), (false, false));
+      await tap(find.text('Touchpad instead of D-pad'));
+      expect((shown(1), prefs.padInsteadOfDpad), (true, true));
+      await tap(find.text('Replaces the arrows with a pointer pad'));
+      expect((shown(1), prefs.padInsteadOfDpad), (false, false));
+      await tap(find.byType(AppSwitch).at(1));
+      expect((shown(1), prefs.padInsteadOfDpad), (true, true));
 
-      await tester.tap(find.text('Replaces the arrows with a pointer pad'));
-      await tester.pump();
-      expect(padValue(), isFalse);
+      // Swipe to change volume, on by default
+      expect((shown(2), prefs.volumeSwipe), (true, true));
+      await tap(find.text('Swipe to change volume'));
+      expect((shown(2), prefs.volumeSwipe), (false, false));
 
-      await tester.tap(find.byType(AppSwitch).at(1));
-      await tester.pump();
-      expect(padValue(), isTrue);
-
+      // The brightness row is there only with the brightness pill, and keeps its pref
+      expect(RightPill.get(prefs), RightPill.brightness);
+      expect(find.text('Swipe to change brightness'), findsOneWidget);
+      expect(shown(3), isFalse);
       final row = find.ancestor(
         of: find.text('Channel buttons instead of brightness'),
         matching: find.byType(InkWell),
@@ -79,93 +126,16 @@ void main() {
       await tester.tapAt(Offset(rect.left + rect.width * 0.62, rect.center.dy));
       await tester.pump();
       expect(RightPill.get(prefs), RightPill.channel);
-    });
-
-    testWidgets(
-      'the channel-buttons switch writes the right_pill pref immediately',
-      (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        final (prefs, client, controller) = await _harness();
-        await tester.pumpWidget(_app(client, controller));
-        await tester.pump();
-
-        expect(RightPill.get(prefs), RightPill.brightness);
-        await tester.tap(find.byType(AppSwitch).first);
-        await tester.pump();
-
-        expect(RightPill.get(prefs), RightPill.channel);
-      },
-    );
-
-    testWidgets('the touchpad-instead-of-D-pad switch is off by default and writes its pref',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
-
-      expect(find.text('Touchpad instead of D-pad'), findsOneWidget);
-      expect(prefs.padInsteadOfDpad, isFalse);
-      await tester.tap(find.byType(AppSwitch).at(1));
-      await tester.pump();
-
-      expect(prefs.padInsteadOfDpad, isTrue);
-    });
-
-    testWidgets('the swipe-to-change-volume switch is on by default and writes its pref',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
-
-      expect(find.text('Swipe to change volume'), findsOneWidget);
-      expect(find.text('Turn off to stop accidental volume jumps'), findsOneWidget);
-      expect(prefs.volumeSwipe, isTrue);
-      await tester.tap(find.text('Swipe to change volume'));
-      await tester.pump();
-
-      expect(prefs.volumeSwipe, isFalse);
-      expect(
-        (tester.widget(find.byType(AppSwitch).at(2)) as AppSwitch).value,
-        isFalse,
-      );
-    });
-
-    testWidgets(
-        'the swipe-to-change-brightness row shows only with the brightness pill and keeps its pref',
-        (tester) async {
-      SharedPreferences.setMockInitialValues({'brightness_swipe': false});
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
-
-      expect(find.text('Swipe to change brightness'), findsOneWidget);
-      expect(
-        find.text('Turn off to stop accidental brightness jumps'),
-        findsOneWidget,
-      );
-      expect(
-        (tester.widget(find.byType(AppSwitch).at(3)) as AppSwitch).value,
-        isFalse,
-      );
-
-      await tester.tap(find.text('Channel buttons instead of brightness'));
-      await tester.pump();
       expect(find.text('Swipe to change brightness'), findsNothing);
       expect(prefs.brightnessSwipe, isFalse);
 
-      await tester.tap(find.text('Channel buttons instead of brightness'));
-      await tester.pump();
-      expect(find.text('Swipe to change brightness'), findsOneWidget);
-      await tester.tap(find.text('Swipe to change brightness'));
-      await tester.pump();
-      expect(prefs.brightnessSwipe, isTrue);
+      await tap(find.byType(AppSwitch).first);
+      expect(RightPill.get(prefs), RightPill.brightness);
+      await tap(find.text('Swipe to change brightness'));
+      expect((shown(3), prefs.brightnessSwipe), (true, true));
     });
 
-    testWidgets('a pre-1.35 channel switch pref still reads as channel', (
-      tester,
-    ) async {
+    test('a pre-1.35 channel switch pref still reads as channel', () async {
       SharedPreferences.setMockInitialValues({'right_pill_channel': true});
       final prefs = await Prefs.load();
       expect(RightPill.get(prefs), RightPill.channel);
@@ -187,87 +157,68 @@ void main() {
     expect(prefs.getBool('remote_layouts'), isNull);
   });
 
-  group('Keep screen on', () {
-    testWidgets('cancelling the warning sheet flips the switch back off', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({});
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
+  testWidgets('Keep screen on: cancelling the warning flips the switch back, accepting writes the pref', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final (prefs, client, controller) = await _harness();
+    await tester.pumpWidget(_app(client, controller));
+    await tester.pump();
 
-      expect(prefs.keepScreenOn, isFalse);
-      await tester.ensureVisible(find.text('Keep screen on'));
-      await tester.tap(find.byType(AppSwitch).last);
-      await tester.pumpAndSettle();
+    expect(prefs.keepScreenOn, isFalse);
+    await tester.ensureVisible(find.text('Keep screen on'));
+    await tester.tap(find.byType(AppSwitch).last);
+    await tester.pumpAndSettle();
 
-      expect(find.text('Careful with OLED screens'), findsOneWidget);
-      expect(
-        (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
-        isTrue,
-      );
+    expect(find.text('Careful with OLED screens'), findsOneWidget);
+    expect(
+      (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
+      isTrue,
+    );
 
-      // Tapping the barrier (top of the screen, well above the sheet) is a
-      // cancel -- the switch flips back and the pref is never written.
-      await tester.tapAt(const Offset(10, 10));
-      await tester.pumpAndSettle();
+    // Tapping the barrier (top of the screen, well above the sheet) is a
+    // cancel -- the switch flips back and the pref is never written.
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
 
-      expect(find.text('Careful with OLED screens'), findsNothing);
-      expect(
-        (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
-        isFalse,
-      );
-      expect(prefs.keepScreenOn, isFalse);
-    });
+    expect(find.text('Careful with OLED screens'), findsNothing);
+    expect(
+      (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
+      isFalse,
+    );
+    expect(prefs.keepScreenOn, isFalse);
 
-    testWidgets('accepting the warning sheet writes the pref', (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
+    await tester.tap(find.byType(AppSwitch).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(AccentButton));
+    await tester.pumpAndSettle();
 
-      await tester.ensureVisible(find.text('Keep screen on'));
-      await tester.tap(find.byType(AppSwitch).last);
-      await tester.pumpAndSettle();
-
-      await tester.tap(find.byType(AccentButton));
-      await tester.pumpAndSettle();
-
-      expect(find.text('Careful with OLED screens'), findsNothing);
-      expect(
-        (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
-        isTrue,
-      );
-      expect(prefs.keepScreenOn, isTrue);
-    });
+    expect(find.text('Careful with OLED screens'), findsNothing);
+    expect(
+      (tester.widget(find.byType(AppSwitch).last) as AppSwitch).value,
+      isTrue,
+    );
+    expect(prefs.keepScreenOn, isTrue);
   });
 
   group('Saved TVs', () {
-    testWidgets('a flat-pref install shows one migrated TV marked In use', (
-      tester,
-    ) async {
-      SharedPreferences.setMockInitialValues({
-        'tv_ip': '192.168.1.50',
-        'tv_mac': 'AA:BB:CC:DD:EE:FF',
-      });
-      final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(_app(client, controller));
-      await tester.pump();
-
-      expect(find.text('TV'), findsOneWidget);
-      expect(find.text('192.168.1.50'), findsOneWidget);
-      expect(find.text('In use'), findsOneWidget);
-      expect(find.text('Add a TV'), findsOneWidget);
-      expect(TvStore.list(prefs).single.mac, 'AA:BB:CC:DD:EE:FF');
-    });
-
     testWidgets(
-      'the detail screen saves edits when left and hides Use this TV for the active one',
+      'a flat-pref install shows one TV in use, and its detail screen saves edits when left',
       (tester) async {
-        SharedPreferences.setMockInitialValues({'tv_ip': '192.168.1.50'});
+        SharedPreferences.setMockInitialValues({
+          'tv_ip': '192.168.1.50',
+          'tv_mac': 'AA:BB:CC:DD:EE:FF',
+        });
         final (prefs, client, controller) = await _harness();
         await tester.pumpWidget(_app(client, controller));
         await tester.pump();
+
+        expect(find.text('TV'), findsOneWidget);
+        expect(find.text('192.168.1.50'), findsOneWidget);
+        expect(find.text('In use'), findsOneWidget);
+        expect(find.text('Add a TV'), findsOneWidget);
+        expect(TvStore.list(prefs).single.mac, 'AA:BB:CC:DD:EE:FF');
+
 
         await tester.tap(find.text('TV'));
         await tester.pumpAndSettle();
@@ -442,54 +393,21 @@ void main() {
       expect(find.byType(ServiceMenuWifiScreen), findsNothing);
     });
 
-    testWidgets('a phone without a blaster only gets the Wi-Fi row', (tester) async {
+    testWidgets('a phone without a blaster only gets the Wi-Fi row, and Contact is in About', (tester) async {
       await openSettings(tester, hasIr: false);
 
       await tester.ensureVisible(find.text('Service Menu (Wi-Fi)'));
       expect(find.text('Service Menu (Wi-Fi)'), findsOneWidget);
       expect(find.text('Service Menu (IR)'), findsNothing);
+      expect(find.text('Contact'), findsOneWidget);
+      expect(find.text('Send feedback or report a problem'), findsOneWidget);
     });
   });
 
-  group('About', () {
-    testWidgets('Show the tour queues the remote leg and leaves Settings', (
-      tester,
-    ) async {
+  group('opened from the remote', () {
+    Future<Prefs> openSettings(WidgetTester tester) async {
       SharedPreferences.setMockInitialValues({});
       final (prefs, client, controller) = await _harness();
-      await tester.pumpWidget(
-        AppTheme(
-          controller: controller,
-          child: MaterialApp(
-            home: Builder(
-              builder: (context) => TextButton(
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => SettingsScreen(client: client),
-                  ),
-                ),
-                child: const Text('open'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.tap(find.text('open'));
-      await tester.pumpAndSettle();
-
-      await tester.ensureVisible(find.text('Show the tour'));
-      await tester.tap(find.text('Show the tour'));
-      await tester.pumpAndSettle();
-
-      expect(prefs.tourPending, isTrue);
-      expect(find.byType(SettingsScreen), findsNothing);
-    });
-  });
-
-  group('back button', () {
-    Future<void> openSettings(WidgetTester tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final (_, client, controller) = await _harness();
       await tester.pumpWidget(
         AppTheme(
           controller: controller,
@@ -507,6 +425,7 @@ void main() {
       );
       await tester.tap(find.text('open'));
       await tester.pumpAndSettle();
+      return prefs;
     }
 
     testWidgets(
@@ -521,34 +440,132 @@ void main() {
     );
 
     testWidgets(
-      'Android relies on its system back instead',
+      'Android has no such button; Show the tour queues the remote leg and leaves Settings',
       (tester) async {
-        await openSettings(tester);
+        final prefs = await openSettings(tester);
         expect(find.text('Remote'), findsNothing);
+
+
+        await tester.ensureVisible(find.text('Show the tour'));
+        await tester.tap(find.text('Show the tour'));
+        await tester.pumpAndSettle();
+
+        expect(prefs.tourPending, isTrue);
+        expect(find.byType(SettingsScreen), findsNothing);
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),
     );
   });
 
-  group('Contact row', () {
-    for (final limited in [false, true]) {
-      testWidgets('shows in About${limited ? ' (limited mode)' : ''}', (tester) async {
-        SharedPreferences.setMockInitialValues({});
-        final (_, client, controller) = await _harness();
-        await tester.pumpWidget(
-          AppTheme(
-            controller: controller,
-            child: MaterialApp(
-              home: SettingsScreen(client: client, limited: limited),
-            ),
-          ),
-        );
-        await tester.pump();
-        final subtitle = find.text('Send feedback or report a problem');
-        await tester.scrollUntilVisible(subtitle, 200, scrollable: find.byType(Scrollable).first);
-        expect(subtitle, findsOneWidget);
-        expect(find.text('Contact'), findsOneWidget);
+  group('tip jar', () {
+    setUp(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(_packageInfoChannel, (call) async {
+        if (call.method == 'getAll') {
+          return <String, dynamic>{
+            'appName': 'lgpower',
+            'packageName': 'com.nic.lgpower.flutter',
+            'version': '1.40.3',
+            'buildNumber': '49',
+            'buildSignature': '',
+          };
+        }
+        return null;
       });
-    }
+    });
+
+    testWidgets('the header offers a tip, the sheet lists the prices and a tile buys it', (tester) async {
+      final store = FakeTipStore();
+      final service = await _pumpSettings(tester, store: store);
+      expect(find.text('Tiny TV Remote'), findsOneWidget);
+      expect(find.text('Version 1.40.3 · free, no ads'), findsOneWidget);
+      expect(find.text('Leave a tip'), findsOneWidget);
+      expect(find.text('Tip again'), findsNothing);
+      // The version lives in the header now, not on the Release notes row.
+      expect(find.text('1.40.3'), findsNothing);
+
+      await tester.tap(find.text('Leave a tip'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('LEAVE A TIP'), findsOneWidget);
+      for (final text in ['Small tip', 'Medium tip', 'Large tip', '\$0.99', '\$2.99', '\$4.99']) {
+        expect(find.text(text), findsOneWidget);
+      }
+      expect(find.text("Doesn't unlock anything. Thanks for thinking of it."), findsOneWidget);
+
+      await tester.tap(find.text('\$2.99'));
+      await tester.pump();
+      expect(store.bought, ['tip_medium']);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.text('\$2.99'), findsNothing);
+
+      store.updates.add([fakePurchase('tip_medium', PurchaseStatus.purchased)]);
+      await tester.pumpAndSettle();
+
+      expect(find.text('LEAVE A TIP'), findsNothing);
+      expect(service.hasTipped, isTrue);
+      expect(find.text('Version 1.40.3 · thanks for the tip!'), findsOneWidget);
+      expect(find.text('Tip again'), findsOneWidget);
+      expect(find.text('Version 1.40.3 · free, no ads'), findsNothing);
+      expect(find.text('Leave a tip'), findsNothing);
+    });
+
+    testWidgets('a cancelled, failed or deferred tip keeps the sheet open with its tiles', (tester) async {
+      final store = FakeTipStore();
+      await _pumpSettings(tester, store: store);
+      await tester.tap(find.text('Leave a tip'));
+      await tester.pumpAndSettle();
+
+      Future<void> tryTip(String price, PurchaseDetails outcome) async {
+        await tester.tap(find.text(price));
+        await tester.pump();
+        expect(store.bought.last, outcome.productID);
+        expect(find.byType(CircularProgressIndicator), findsOneWidget);
+        store.updates.add([outcome]);
+        await tester.pump();
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text(price), findsOneWidget);
+      }
+
+      await tryTip('\$0.99', fakePurchase('tip_small', PurchaseStatus.canceled));
+      expect(find.textContaining('did not go through'), findsNothing);
+      expect(find.text('The tip is waiting for approval.'), findsNothing);
+
+      await tryTip('\$4.99', fakePurchase('tip_large', PurchaseStatus.error));
+      expect(find.textContaining('did not go through'), findsOneWidget);
+      // Let the toast's own timer run out.
+      await tester.pump(const Duration(seconds: 4));
+
+      // Ask to Buy
+      await tryTip('\$2.99', fakePurchase('tip_medium', PurchaseStatus.pending, pendingComplete: false));
+      expect(find.text('The tip is waiting for approval.'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 4));
+    });
+
+    testWidgets('without a tip service (Android, web) the header stays and the button goes', (tester) async {
+      await _pumpSettings(tester, tipsOffered: false);
+      expect(find.text('Version 1.40.3 · free, no ads'), findsOneWidget);
+      expect(find.text('Leave a tip'), findsNothing);
+    });
+
+    testWidgets('a store that is unavailable keeps the button and the sheet says so', (tester) async {
+      await _pumpSettings(tester, store: FakeTipStore(available: false));
+      expect(find.text('Version 1.40.3 · free, no ads'), findsOneWidget);
+      expect(find.text('Leave a tip'), findsOneWidget);
+
+      await tester.tap(find.text('Leave a tip'));
+      await tester.pumpAndSettle();
+      expect(find.text('Tips are unavailable right now'), findsOneWidget);
+      expect(find.text('\$0.99'), findsNothing);
+    });
+
+    testWidgets('after a tip the header keeps the version, says thanks and the button reads Tip again', (tester) async {
+      await _pumpSettings(tester, prefValues: {'has_tipped': true});
+      expect(find.text('Version 1.40.3 · thanks for the tip!'), findsOneWidget);
+      expect(find.text('Version 1.40.3 · free, no ads'), findsNothing);
+      expect(find.text('Tip again'), findsOneWidget);
+      expect(find.byType(GhostButton), findsWidgets);
+      expect(find.text('Leave a tip'), findsNothing);
+    });
   });
 }

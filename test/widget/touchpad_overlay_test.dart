@@ -104,36 +104,25 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('locked pad controls', () {
-    testWidgets('Click sends exactly one click', (tester) async {
+    testWidgets('Click clicks once, Back sends one BACK, Exit sends nothing and closes the pad', (tester) async {
       final h = await _pumpLockedPad(tester);
       await tester.tap(_control('Click'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(h.frames, ['click']);
-    });
+      h.frames.clear();
 
-    testWidgets('Back sends one BACK and no click', (tester) async {
-      final h = await _pumpLockedPad(tester);
       await tester.tap(_control('Back'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(h.frames, ['key:BACK']);
-    });
+      h.frames.clear();
 
-    testWidgets('Exit sends nothing and closes the pad', (tester) async {
-      final h = await _pumpLockedPad(tester);
       await tester.tap(_control('Exit'));
       await tester.pump(const Duration(milliseconds: 50));
       expect(h.frames, isEmpty);
       expect(h.controller.active, isFalse);
     });
 
-    testWidgets('a tap on the bare pad clicks once', (tester) async {
-      final h = await _pumpLockedPad(tester);
-      await tester.tapAt(const Offset(200, 600));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(h.frames, ['click']);
-    });
-
-    testWidgets('a touch the system takes away does not click', (tester) async {
+    testWidgets('a tap on the bare pad clicks once, a touch the system takes away does not', (tester) async {
       final h = await _pumpLockedPad(tester);
       final g = await tester.startGesture(const Offset(200, 600));
       await g.cancel();
@@ -170,16 +159,6 @@ void main() {
   group('move batching', () {
     // The view is 3 logical px per physical px; the TV gets physical px, as the
     // Kotlin app sends Android's rawX/rawY deltas.
-    testWidgets('travel goes out in physical pixels', (tester) async {
-      final h = await _pumpLockedPad(tester);
-      final g = await tester.startGesture(const Offset(200, 600));
-      await g.moveBy(const Offset(20, 0), timeStamp: _ms(0));
-      await g.moveBy(const Offset(10, 5), timeStamp: _ms(4));
-      await g.up();
-      expect(h.moves.fold<int>(0, (a, m) => a + m.$1), 90);
-      expect(h.moves.fold<int>(0, (a, m) => a + m.$2), 15);
-    });
-
     testWidgets('sends are paced by touch time, not frames: none are pumped here',
         (tester) async {
       final h = await _pumpLockedPad(tester);
@@ -259,14 +238,7 @@ void main() {
       return (h, scroll);
     }
 
-    testWidgets('a tap clicks once', (tester) async {
-      final (h, _) = await pumpEmbedded(tester);
-      await tester.tap(find.byType(TouchpadPad));
-      await tester.pump(const Duration(milliseconds: 50));
-      expect(h.frames, ['click']);
-    });
-
-    testWidgets('a touch the system takes away does not click', (tester) async {
+    testWidgets('a tap clicks once, a touch the system takes away does not', (tester) async {
       final (h, _) = await pumpEmbedded(tester);
       final g = await tester.startGesture(tester.getCenter(find.byType(TouchpadPad)));
       await g.cancel();

@@ -28,6 +28,7 @@ import 'package:lgpower/ui/main/widgets/press_scale.dart';
 import 'package:lgpower/ui/main/widgets/ripple.dart';
 import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
+import 'package:lgpower/ui/widgets/picker_sheet.dart';
 
 const _packageInfoChannel = MethodChannel(
   'dev.fluttercommunity.plus/package_info',
@@ -255,7 +256,7 @@ void main() {
         (message) async => <Object?>[null],
       );
 
-  testWidgets('remote labels are present', (tester) async {
+  testWidgets('the remote has every label, and its colour row opens and closes', (tester) async {
     final prefs = await _freshPrefs();
     final client = FakeWebOsClient(prefs);
     await _pumpMainScreen(tester, prefs: prefs, client: client);
@@ -287,203 +288,120 @@ void main() {
         reason: 'missing label "$label"',
       );
     }
+    expect(find.text('D-pad'), findsNothing);
+
+    // The Colors button's caption ("Colors") is a sibling below the circle,
+    // not inside its tap target (matches the Android source: the label
+    // TextView is never part of the ImageButton) -- find the button itself
+    // by its semantic label instead of by the caption text.
+    expect(find.text('Red'), findsNothing);
+    await tester.tap(find.bySemanticsLabel('Color Buttons'));
+    await tester.pump();
+    expect(find.text('Red'), findsOneWidget);
+    expect(find.text('Colors'), findsNothing);
+
+    // Tap something well outside the bottom row -- the Power caption, which
+    // is not itself a tap target -- to dismiss.
+    await tester.tap(find.text('Power'));
+    await tester.pump();
+    expect(find.text('Red'), findsNothing);
+    expect(find.text('Colors'), findsOneWidget);
   });
 
-  group('volume pill maths', () {
-    testWidgets('tap top half steps +1', (tester) async {
-      final prefs = await _freshPrefs();
-      await prefs.setLastVolume(20);
-      await prefs.setLastMuted(false);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
+  // The level tests start at 20 and use the pill's own listener area.
+  Future<(FakeWebOsClient, Rect)> pumpPill(
+    WidgetTester tester, {
+    required bool volume,
+    bool swipe = true,
+  }) async {
+    final prefs = await _freshPrefs();
+    await prefs.setLastVolume(20);
+    await prefs.setLastMuted(false);
+    if (!swipe) await (volume ? prefs.setVolumeSwipe(false) : prefs.setBrightnessSwipe(false));
+    final client = FakeWebOsClient(prefs);
+    await _pumpMainScreen(tester, prefs: prefs, client: client);
+    final pills = find.byType(LevelPill);
+    final rect = tester.getRect(
+      find.descendant(of: volume ? pills.first : pills.last, matching: find.byType(Listener)),
+    );
+    return (client, rect);
+  }
 
-      expect(find.text('20'), findsOneWidget);
-
-      final pillListener = find.descendant(
-        of: find.byType(LevelPill).first,
-        matching: find.byType(Listener),
-      );
-      final rect = tester.getRect(pillListener);
-      final topHalfPoint = Offset(rect.center.dx, rect.top + rect.height * 0.1);
-
-      await tester.tapAt(topHalfPoint);
-      await tester.pump();
-
-      expect(find.text('21'), findsOneWidget);
-      expect(client.pressedKeys, contains('VOLUMEUP'));
-    });
-
-    testWidgets('drag to the very top sets level 100', (tester) async {
-      final prefs = await _freshPrefs();
-      await prefs.setLastVolume(20);
-      await prefs.setLastMuted(false);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-
-      final pillListener = find.descendant(
-        of: find.byType(LevelPill).first,
-        matching: find.byType(Listener),
-      );
-      final rect = tester.getRect(pillListener);
-
-      final gesture = await tester.startGesture(rect.center);
-      await gesture.moveTo(Offset(rect.center.dx, rect.top));
-      await gesture.up();
-      await tester.pump();
-
-      expect(find.text('100'), findsOneWidget);
-    });
-  });
-
-  group('volume swipe setting', () {
-    Future<(FakeWebOsClient, Rect)> pumpWithSwipe(
-      WidgetTester tester, {
-      required bool swipe,
-    }) async {
-      final prefs = await _freshPrefs();
-      await prefs.setLastVolume(20);
-      await prefs.setLastMuted(false);
-      await prefs.setVolumeSwipe(swipe);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      final rect = tester.getRect(
-        find.descendant(
-          of: find.byType(LevelPill).first,
-          matching: find.byType(Listener),
-        ),
-      );
-      return (client, rect);
-    }
-
-    testWidgets('off: a vertical drag changes nothing and sends nothing', (
-      tester,
-    ) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: false);
-
-      final gesture = await tester.startGesture(rect.center);
-      await gesture.moveTo(Offset(rect.center.dx, rect.top));
+  /// Drags from the middle to the top, then swipes a little within the top half.
+  Future<void> dragThenShortSwipe(WidgetTester tester, Rect rect) async {
+    for (final from in [0.5, 0.3]) {
+      final gesture = await tester.startGesture(Offset(rect.center.dx, rect.top + rect.height * from));
+      await gesture.moveTo(Offset(rect.center.dx, rect.top + (from == 0.5 ? 0 : rect.height * 0.1)));
       await gesture.up();
       // Past the 50ms send tick, in case a drag loop was started.
       await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
 
+  group('volume pill', () {
+    testWidgets('a tap in the top half steps up, a drag to the top sets and sends 100', (tester) async {
+      final (client, rect) = await pumpPill(tester, volume: true);
+      expect(find.text('20'), findsOneWidget);
+
+      await tester.tapAt(Offset(rect.center.dx, rect.top + rect.height * 0.1));
+      await tester.pump();
+      expect(find.text('21'), findsOneWidget);
+      expect(client.pressedKeys, ['VOLUMEUP']);
+
+      final gesture = await tester.startGesture(rect.center);
+      await gesture.moveTo(Offset(rect.center.dx, rect.top));
+      await gesture.up();
+      await tester.pump(const Duration(milliseconds: 200));
+      expect(find.text('100'), findsOneWidget);
+      expect(client.setVolumeCalls, contains(100));
+    });
+
+    testWidgets('with swipe off drags and short swipes do nothing, taps still step', (tester) async {
+      final (client, rect) = await pumpPill(tester, volume: true, swipe: false);
+
+      await dragThenShortSwipe(tester, rect);
       expect(find.text('20'), findsOneWidget);
       expect(client.setVolumeCalls, isEmpty);
       expect(client.pressedKeys, isEmpty);
-    });
-
-    testWidgets('off: a short swipe starting in the top half is not a tap', (
-      tester,
-    ) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: false);
-
-      final gesture = await tester.startGesture(
-        Offset(rect.center.dx, rect.top + rect.height * 0.3),
-      );
-      await gesture.moveTo(Offset(rect.center.dx, rect.top + rect.height * 0.1));
-      await gesture.up();
-      await tester.pump(const Duration(milliseconds: 200));
-
-      expect(find.text('20'), findsOneWidget);
-      expect(client.pressedKeys, isEmpty);
-    });
-
-    testWidgets('off: plain taps on both halves still step the volume', (
-      tester,
-    ) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: false);
 
       await tester.tapAt(Offset(rect.center.dx, rect.top + rect.height * 0.1));
       await tester.pump();
       expect(find.text('21'), findsOneWidget);
       await tester.tapAt(Offset(rect.center.dx, rect.bottom - rect.height * 0.1));
       await tester.pump();
-
       expect(find.text('20'), findsOneWidget);
       expect(client.pressedKeys, ['VOLUMEUP', 'VOLUMEDOWN']);
     });
-
-    testWidgets('on: the same drag sets the level and sends it', (tester) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: true);
-
-      final gesture = await tester.startGesture(rect.center);
-      await gesture.moveTo(Offset(rect.center.dx, rect.top));
-      await gesture.up();
-      await tester.pump(const Duration(milliseconds: 200));
-
-      expect(find.text('100'), findsOneWidget);
-      expect(client.setVolumeCalls, contains(100));
-    });
   });
 
-  group('brightness swipe setting', () {
-    Future<(FakeWebOsClient, Rect)> pumpWithSwipe(
-      WidgetTester tester, {
-      required bool swipe,
-    }) async {
-      final prefs = await _freshPrefs();
-      await prefs.setBrightnessSwipe(swipe);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      final rect = tester.getRect(
-        find.descendant(
-          of: find.byType(LevelPill).last,
-          matching: find.byType(Listener),
-        ),
-      );
-      return (client, rect);
-    }
-
-    testWidgets('off: a drag sends nothing and a short swipe is not a tap', (
-      tester,
-    ) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: false);
+  group('brightness pill', () {
+    testWidgets('a drag sends the level, one the system takes away sends nothing', (tester) async {
+      final (client, rect) = await pumpPill(tester, volume: false);
 
       var gesture = await tester.startGesture(rect.center);
       await gesture.moveTo(Offset(rect.center.dx, rect.top));
-      await gesture.up();
-      gesture = await tester.startGesture(
-        Offset(rect.center.dx, rect.top + rect.height * 0.3),
-      );
-      await gesture.moveTo(Offset(rect.center.dx, rect.top + rect.height * 0.1));
-      await gesture.up();
-      await tester.pump(const Duration(milliseconds: 200));
-
+      await gesture.cancel();
+      await tester.pump(const Duration(seconds: 1));
       expect(client.setBrightnessCalls, isEmpty);
-    });
 
-    testWidgets('on: the same drag sends the level', (tester) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: true);
-
-      final gesture = await tester.startGesture(rect.center);
+      gesture = await tester.startGesture(rect.center);
       await gesture.moveTo(Offset(rect.center.dx, rect.top));
       await gesture.up();
       await tester.pump(const Duration(milliseconds: 200));
-
       expect(client.setBrightnessCalls, contains(100));
     });
 
-    testWidgets('a drag the system takes away sends no level of its own', (tester) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: true);
+    testWidgets('with swipe off drags and short swipes do nothing, taps still step', (tester) async {
+      final (client, rect) = await pumpPill(tester, volume: false, swipe: false);
 
-      final gesture = await tester.startGesture(rect.center);
-      await gesture.moveTo(Offset(rect.center.dx, rect.top));
-      await gesture.cancel();
-      await tester.pump(const Duration(seconds: 1));
-
+      await dragThenShortSwipe(tester, rect);
       expect(client.setBrightnessCalls, isEmpty);
-    });
-
-    testWidgets('off: plain taps on the halves still step the brightness', (
-      tester,
-    ) async {
-      final (client, rect) = await pumpWithSwipe(tester, swipe: false);
 
       await tester.tapAt(Offset(rect.center.dx, rect.top + rect.height * 0.1));
       await tester.pump(const Duration(milliseconds: 200));
       await tester.tapAt(Offset(rect.center.dx, rect.bottom - rect.height * 0.1));
       await tester.pump(const Duration(milliseconds: 200));
-
-      expect(client.setBrightnessCalls.length, 2);
+      expect(client.setBrightnessCalls, hasLength(2));
     });
   });
 
@@ -507,88 +425,56 @@ void main() {
     expect(client.pressedKeys, containsAllInOrder(['1', '2']));
   });
 
-  group('d-pad button', () {
-    testWidgets('replaces Touchpad only while the touchpad stands in for the d-pad', (
-      tester,
-    ) async {
-      final prefs = await _freshPrefs();
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      expect(find.text('Touchpad'), findsOneWidget);
-      expect(find.text('D-pad'), findsNothing);
-    });
+  testWidgets('the D-pad button swaps the ring in, its keys stay, anything else swaps back', (tester) async {
+    final prefs = await _freshPrefs();
+    await prefs.setPadInsteadOfDpad(true);
+    final client = FakeWebOsClient(prefs);
+    await _pumpMainScreen(tester, prefs: prefs, client: client);
+    void expectRing(bool ring) {
+      expect(find.byType(Dpad), ring ? findsOneWidget : findsNothing);
+      expect(find.byType(TouchpadPad), ring ? findsNothing : findsOneWidget);
+    }
 
-    testWidgets('swaps the ring in; its keys send and do not swap back', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      final prefs = await _freshPrefs();
-      await prefs.setPadInsteadOfDpad(true);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      expect(find.byType(Dpad), findsNothing);
-      expect(find.byType(TouchpadPad), findsOneWidget);
-
+    Future<void> swapIn() async {
       await tester.tap(find.bySemanticsLabel('D-pad').first);
       await tester.pump();
-      expect(find.byType(Dpad), findsOneWidget);
-      expect(find.byType(TouchpadPad), findsNothing);
+      expectRing(true);
+    }
 
-      // The sector highlight is the arrows' press indicator; a ripple would double it
-      for (final label in ['Up', 'Down', 'Left', 'Right']) {
-        expect(
-          find.ancestor(of: find.bySemanticsLabel(label), matching: find.byType(PointerRipple)),
-          findsNothing,
-          reason: label,
-        );
-      }
+    expectRing(false);
+    await swapIn();
+    // The sector highlight is the arrows' press indicator; a ripple would double it
+    for (final label in ['Up', 'Down', 'Left', 'Right']) {
       expect(
-        find.ancestor(of: find.text('OK'), matching: find.byType(PointerRipple)),
-        findsOneWidget,
+        find.ancestor(of: find.bySemanticsLabel(label), matching: find.byType(PointerRipple)),
+        findsNothing,
+        reason: label,
       );
+    }
+    expect(
+      find.ancestor(of: find.text('OK'), matching: find.byType(PointerRipple)),
+      findsOneWidget,
+    );
+    await tester.tap(find.bySemanticsLabel('Up'));
+    await tester.pump();
+    await tester.tap(find.text('OK'));
+    await tester.pump();
+    expect(client.pressedKeys, containsAllInOrder(['UP', 'ENTER']));
+    expectRing(true);
 
-      await tester.tap(find.bySemanticsLabel('Up'));
-      await tester.pump();
-      await tester.tap(find.text('OK'));
-      await tester.pump();
-      expect(client.pressedKeys, containsAllInOrder(['UP', 'ENTER']));
-      expect(find.byType(Dpad), findsOneWidget);
-      handle.dispose();
-    });
+    await tester.tapAt(const Offset(2, 300));
+    await tester.pump();
+    expectRing(false);
 
-    testWidgets('an outside tap, another button or the D-pad button swaps back', (
-      tester,
-    ) async {
-      final handle = tester.ensureSemantics();
-      final prefs = await _freshPrefs();
-      await prefs.setPadInsteadOfDpad(true);
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
+    await swapIn();
+    await tester.tap(find.bySemanticsLabel('D-pad').first);
+    await tester.pump();
+    expectRing(false);
 
-      Future<void> swapIn() async {
-        await tester.tap(find.bySemanticsLabel('D-pad').first);
-        await tester.pump();
-        expect(find.byType(Dpad), findsOneWidget);
-      }
-
-      await swapIn();
-      await tester.tapAt(const Offset(2, 300));
-      await tester.pump();
-      expect(find.byType(TouchpadPad), findsOneWidget);
-      expect(find.byType(Dpad), findsNothing);
-
-      await swapIn();
-      await tester.tap(find.bySemanticsLabel('D-pad').first);
-      await tester.pump();
-      expect(find.byType(TouchpadPad), findsOneWidget);
-      expect(find.byType(Dpad), findsNothing);
-
-      await swapIn();
-      await tester.tap(find.bySemanticsLabel('Volume Up'));
-      await tester.pump();
-      expect(find.byType(TouchpadPad), findsOneWidget);
-      handle.dispose();
-    });
+    await swapIn();
+    await tester.tap(find.bySemanticsLabel('Volume Up'));
+    await tester.pump();
+    expectRing(false);
   });
 
   group('play/pause', () {
@@ -604,78 +490,38 @@ void main() {
       await tester.pump();
     }
 
-    testWidgets('sends the opposite of what the TV reports, else takes turns', (tester) async {
-      final handle = tester.ensureSemantics();
+    testWidgets('sends the opposite of what the TV reports, else takes turns; a failed press counts for nothing',
+        (tester) async {
       final client = await pumped(tester);
       await press(tester, 'Play/Pause');
       await press(tester, 'Play/Pause');
       client.media('playing');
       await press(tester, 'Play/Pause');
       client.media('paused');
-      await press(tester, 'Play/Pause');
-      expect(client.pressedKeys, ['PAUSE', 'PLAY', 'PAUSE', 'PLAY']);
-      handle.dispose();
-    });
-
-    testWidgets('a press that failed leaves the state as it was', (tester) async {
-      final handle = tester.ensureSemantics();
-      final client = await pumped(tester);
-      client.media('paused');
       client.keyResult = const CmdError('Timeout');
       await press(tester, 'Play/Pause');
       client.keyResult = const Success();
       await press(tester, 'Play/Pause');
-      expect(client.pressedKeys, ['PLAY', 'PLAY']);
+      expect(client.pressedKeys, ['PAUSE', 'PLAY', 'PAUSE', 'PLAY', 'PLAY']);
       await tester.pump(const Duration(seconds: 5));
-      handle.dispose();
     });
 
-    testWidgets('the media row\'s Play counts as the last key sent', (tester) async {
-      final handle = tester.ensureSemantics();
+    testWidgets('the Media button is lit while its row is open, and Play there counts as the last key', (tester) async {
       final client = await pumped(tester);
-      client.media('paused');
-      await press(tester, 'Media keys');
-      await press(tester, 'Play');
-      await tester.tapAt(const Offset(5, 300));
-      await tester.pump();
-      await press(tester, 'Play/Pause');
-      expect(client.pressedKeys, ['PLAY', 'PAUSE']);
-      handle.dispose();
-    });
-
-    testWidgets('the Media button lights up only while its row is open', (tester) async {
-      final handle = tester.ensureSemantics();
-      await pumped(tester);
       final theme = AppTheme.of(tester.element(find.byType(MainScreen)));
       Color fill() => tester
           .widget<CircleButton>(find.widgetWithText(CircleButton, 'Media'))
           .color;
       expect(fill(), theme.circleBtnBg);
+      client.media('paused');
       await press(tester, 'Media keys');
       expect(fill(), theme.primaryText);
+      await press(tester, 'Play');
       await tester.tapAt(const Offset(5, 300));
       await tester.pump();
       expect(fill(), theme.circleBtnBg);
-      handle.dispose();
-    });
-
-    testWidgets('a stopped watch is not listened to', (tester) async {
-      final handle = tester.ensureSemantics();
-      final client = await pumped(tester);
-      final old = client.mediaListeners.single;
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
-      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
-      await tester.pump();
-      expect(client.mediaStops, 1);
-      expect(client.mediaListeners.length, 2);
-      old({
-        'foregroundAppInfo': [
-          {'appId': 'youtube', 'playState': 'paused'},
-        ],
-      });
       await press(tester, 'Play/Pause');
-      expect(client.pressedKeys, ['PAUSE']);
-      handle.dispose();
+      expect(client.pressedKeys, ['PLAY', 'PAUSE']);
     });
   });
 
@@ -688,40 +534,8 @@ void main() {
     expect(client.mediaListeners, isEmpty);
   });
 
-  testWidgets('colour row opens on tap and closes on an outside tap', (
-    tester,
-  ) async {
-    // Disposed explicitly at the end of the test body, not via addTearDown --
-    // the global tearDown queue runs after this binding's own end-of-test
-    // "handle still active" check, so addTearDown(handle.dispose) is too late.
-    final handle = tester.ensureSemantics();
-    final prefs = await _freshPrefs();
-    final client = FakeWebOsClient(prefs);
-    await _pumpMainScreen(tester, prefs: prefs, client: client);
-
-    // The Colors button's caption ("Colors") is a sibling below the circle,
-    // not inside its tap target (matches the Android source: the label
-    // TextView is never part of the ImageButton) -- find the button itself
-    // by its semantic label instead of by the caption text.
-    expect(find.text('Red'), findsNothing);
-    await tester.tap(find.bySemanticsLabel('Color Buttons'));
-    await tester.pump();
-    expect(find.text('Red'), findsOneWidget);
-    expect(find.text('Colors'), findsNothing);
-
-    // Tap something well outside the bottom row -- the Power caption, which
-    // is not itself a tap target -- to dismiss.
-    await tester.tap(find.text('Power'));
-    await tester.pump();
-    expect(find.text('Red'), findsNothing);
-    expect(find.text('Colors'), findsOneWidget);
-    handle.dispose();
-  });
-
   group('lifecycle', () {
-    testWidgets('inactive then resumed keeps the connection and the one watcher', (
-      tester,
-    ) async {
+    testWidgets('inactive keeps the connection, a real pause rebuilds it with one watcher', (tester) async {
       final prefs = await _freshPrefs();
       final client = FakeWebOsClient(prefs);
       await _pumpMainScreen(tester, prefs: prefs, client: client);
@@ -734,16 +548,8 @@ void main() {
 
       expect(client.resets, resets);
       expect(client.activeWatchers, 1);
-    });
 
-    testWidgets('paused then resumed rebuilds the connection with one watcher', (
-      tester,
-    ) async {
-      final prefs = await _freshPrefs();
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      final resets = client.resets;
-
+      final oldMedia = client.mediaListeners.single;
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
@@ -756,6 +562,18 @@ void main() {
 
       expect(client.resets, resets + 1);
       expect(client.activeWatchers, 1);
+      expect(client.mediaStops, 1);
+      expect(client.mediaListeners, hasLength(2));
+
+      // The stopped watch is not listened to: with nothing reported the button sends PAUSE
+      oldMedia({
+        'foregroundAppInfo': [
+          {'appId': 'youtube', 'playState': 'paused'},
+        ],
+      });
+      await tester.tap(find.bySemanticsLabel('Play/Pause').first);
+      await tester.pump();
+      expect(client.pressedKeys, ['PAUSE']);
     });
 
     void lock(WidgetTester tester) {
@@ -915,58 +733,54 @@ void main() {
     await tester.pump();
     expect(dotColor(), const Color(0xFFFF9800));
   });
+
   group('input picker', () {
     Finder tvRows() => find.descendant(of: find.byType(BottomSheet), matching: find.text('TV'));
 
-    Future<FakeWebOsClient> open(WidgetTester tester, (List<InputSource>, String?) inputs) async {
+    testWidgets('a failed list shows its message; TV opens live TV, an input named TV is still that input',
+        (tester) async {
       final prefs = await _freshPrefs();
-      final client = FakeWebOsClient(prefs)..inputs = inputs;
+      final client = FakeWebOsClient(prefs)..inputs = (const [], 'Not connected');
       await _pumpMainScreen(tester, prefs: prefs, client: client);
-      await tester.tap(find.bySemanticsLabel('Input Source'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      return client;
-    }
+      Future<void> open() async {
+        await tester.tap(find.bySemanticsLabel('Input Source'));
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 1));
+      }
 
-    testWidgets('TV opens live TV, an input named TV is still that input', (tester) async {
-      const inputs = [InputSource('HDMI_1', 'TV'), InputSource('HDMI_2', 'PlayStation 5')];
-      final client = await open(tester, (inputs, null));
+      await open();
+      expect(find.text('Not connected'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      await tester.pump(const Duration(seconds: 5));
+
+      client.inputs = (const [InputSource('HDMI_1', 'TV'), InputSource('HDMI_2', 'PlayStation 5')], null);
+      await open();
       await tester.tap(tvRows().first);
       await tester.pump(const Duration(seconds: 1));
       expect(client.inputCalls, ['launch com.webos.app.livetv']);
       // The sheet is gone only after its closing animation
       await tester.pump(const Duration(seconds: 1));
 
-      await tester.tap(find.bySemanticsLabel('Input Source'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
+      await open();
       await tester.tap(tvRows().last);
       await tester.pump(const Duration(seconds: 1));
       expect(client.inputCalls.last, 'input HDMI_1');
     });
-
-    testWidgets('a list that fails to load shows its message and no menu', (tester) async {
-      await open(tester, (const [], 'Not connected'));
-      expect(find.text('Not connected'), findsOneWidget);
-      expect(find.byType(BottomSheet), findsNothing);
-      await tester.pump(const Duration(seconds: 5));
-    });
   });
 
-  test('a brightness drag the TV refuses says so once, other failures never', () async {
+  testWidgets('a brightness drag the TV refuses says so once, other failures never', (tester) async {
     final prefs = await _freshPrefs();
     final client = FakeWebOsClient(prefs);
     final controller = RemoteController(client: client, prefs: prefs);
-    addTearDown(controller.dispose);
     final toasts = <String>[];
     controller.toasts.listen((m) => toasts.add(m.text));
     Future<void> drag() async {
       for (final level in [40, 50, 60]) {
         controller.brightnessDragMove(level);
-        await Future<void>.delayed(const Duration(milliseconds: 70));
+        await tester.pump(const Duration(milliseconds: 70));
       }
       controller.brightnessDragEnd(70);
-      await Future<void>.delayed(const Duration(milliseconds: 20));
+      await tester.pump(const Duration(milliseconds: 20));
     }
 
     client.brightnessReply = const CmdError('401 insufficient permissions');
@@ -979,8 +793,10 @@ void main() {
     await drag();
     expect(toasts, hasLength(2));
     controller.brightnessTapUp();
-    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await tester.pump(const Duration(milliseconds: 20));
     expect(toasts, hasLength(3));
+    controller.dispose();
+    await tester.pump(const Duration(seconds: 5));
   });
 
   testWidgets('a failed Screen Off puts the button out and it takes another tap', (tester) async {
@@ -1019,7 +835,7 @@ void main() {
   group('picture picker', () {
     const List<PictureMode> modes = [('cinema', 'Cinema'), ('eco', 'Eco')];
 
-    testWidgets('a second tap during the wait opens no second sheet', (tester) async {
+    testWidgets('one sheet per wait, and none on top of Settings opened during it', (tester) async {
       final prefs = await _freshPrefs();
       final client = FakeWebOsClient(prefs);
       await _pumpMainScreen(tester, prefs: prefs, client: client);
@@ -1034,8 +850,29 @@ void main() {
 
       Navigator.of(tester.element(find.text('Eco'))).pop();
       await tester.pumpAndSettle();
+      // The test font overflows the shortcut tiles in Settings at 360 wide
+      tester.view.physicalSize = const Size(1290, 2400);
+      await tester.pump();
+
       await tester.tap(find.bySemanticsLabel('Picture Mode'));
       expect(client.picturePickers, hasLength(2));
+      await tester.tap(find.bySemanticsLabel('App Settings'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.byType(SettingsScreen), findsOneWidget);
+      client.picturePickers.last.complete(('cinema', modes));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Eco'), findsNothing);
+
+      tester.state<NavigatorState>(find.byType(Navigator)).pop();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.tap(find.bySemanticsLabel('Picture Mode'));
+      client.picturePickers.last.complete(('cinema', modes));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Eco'), findsOneWidget);
     });
 
     testWidgets('no sheet after a TV switch during the wait', (tester) async {
@@ -1054,33 +891,69 @@ void main() {
 
       expect(find.text('Eco'), findsNothing);
     });
+  });
 
-    testWidgets('no sheet on top of Settings opened during the wait', (tester) async {
-      final prefs = await _freshPrefs();
-      final client = FakeWebOsClient(prefs);
-      await _pumpMainScreen(tester, prefs: prefs, client: client);
-      // The test font overflows the shortcut tiles in Settings at 360 wide
-      tester.view.physicalSize = const Size(1290, 2400);
-      await tester.pump();
+  group('picker sheet', () {
+    late List<String> picked;
+    late List<String> held;
 
-      await tester.tap(find.bySemanticsLabel('Picture Mode'));
-      await tester.tap(find.bySemanticsLabel('App Settings'));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.byType(SettingsScreen), findsOneWidget);
-      client.picturePickers.single.complete(('cinema', modes));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Eco'), findsNothing);
+    Future<void> openSheet(WidgetTester tester) async {
+      picked = [];
+      held = [];
+      await tester.runAsync(() async {
+        final theme = AppThemeController(await ThemeManager.loadTheme('dark'));
+        await tester.pumpWidget(AppTheme(
+          controller: theme,
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPickerSheet(
+                  context,
+                  title: 'Picture mode',
+                  rows: const [('a', 'Cinema', false), ('b', 'Expert', true)],
+                  onSelect: picked.add,
+                  onLongPress: held.add,
+                ),
+                child: const Text('Remote'),
+              ),
+            ),
+          ),
+        ));
+      });
+      await tester.tap(find.text('Remote'));
+      await tester.pumpAndSettle();
+    }
 
-      tester.state<NavigatorState>(find.byType(Navigator)).pop();
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      await tester.tap(find.bySemanticsLabel('Picture Mode'));
-      client.picturePickers.last.complete(('cinema', modes));
-      await tester.pump();
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('Eco'), findsOneWidget);
+    testWidgets('a second tap before the sheet closes picks nothing and keeps the remote', (tester) async {
+      await openSheet(tester);
+      await tester.tap(find.text('Cinema'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.text('Expert'));
+      await tester.pumpAndSettle(const Duration(milliseconds: 50));
+      expect(picked, ['a']);
+      expect(find.text('Cinema'), findsNothing);
+      expect(find.text('Remote'), findsOneWidget);
+    });
+
+    testWidgets('dismissing the sheet right after a tap keeps the remote and the pick', (tester) async {
+      await openSheet(tester);
+      await tester.tap(find.text('Cinema'));
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(const Offset(20, 20));
+      await tester.pump(const Duration(milliseconds: 70));
+      await tester.pumpAndSettle();
+      expect(picked, ['a']);
+      expect(find.text('Remote'), findsOneWidget);
+    });
+
+    testWidgets('holding a row still closes the sheet and reports it', (tester) async {
+      await openSheet(tester);
+      await tester.longPress(find.text('Cinema'));
+      await tester.pumpAndSettle();
+      expect(held, ['a']);
+      expect(picked, isEmpty);
+      expect(find.text('Cinema'), findsNothing);
+      expect(find.text('Remote'), findsOneWidget);
     });
   });
 }
