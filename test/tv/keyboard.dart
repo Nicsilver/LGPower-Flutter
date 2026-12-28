@@ -21,7 +21,7 @@ import 'package:lgpower/theme/theme_manager.dart';
 import 'package:lgpower/ui/settings/keyboard_test_screen.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
 
-import 'widget/fake_path_provider.dart';
+import '../widget/fake_path_provider.dart';
 
 const _frame401 = {
   'type': 'error',

@@ -259,22 +259,22 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ThemeConfig.fromJson', () {
-    for (final id in _expectedColors.keys) {
-      test('$id.json matches spec 3.2 exactly', () async {
+    test('every built-in theme file matches spec 3.2 exactly', () async {
+      for (final id in _expectedColors.keys) {
         final text = await rootBundle.loadString('assets/themes/$id.json');
         final theme = ThemeConfig.fromJson(jsonDecode(text) as Map<String, dynamic>);
 
         expect(theme.id, id);
         expect(theme.name, _expectedNames[id]);
-        expect(theme.statusBarLightIcons, _expectedLightIcons[id]);
-        expect(theme.editable, isFalse);
+        expect(theme.statusBarLightIcons, _expectedLightIcons[id], reason: id);
+        expect(theme.editable, isFalse, reason: id);
 
         for (final entry in _expectedColors[id]!.entries) {
           final actual = ColorUtil.toHexArgb(_roleValue(theme, entry.key));
           expect(actual, entry.value, reason: '${entry.key} on $id');
         }
-      });
-    }
+      }
+    });
   });
 
   group('ThemeConfig.derived', () {

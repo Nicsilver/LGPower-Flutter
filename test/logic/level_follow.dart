@@ -13,7 +13,7 @@ import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/ui/main/level_sync.dart';
 import 'package:lgpower/ui/main/remote_controller.dart';
 
-import 'widget/main_screen_test.dart' show FakeWebOsClient;
+import '../widget/main_screen_test.dart' show FakeWebOsClient;
 
 /// A TV with a brightness per picture mode, which pushes only when a test says so.
 class _Tv extends FakeWebOsClient {

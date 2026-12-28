@@ -75,12 +75,17 @@ void main() {
   // The test binding stubs every HttpClient with a 400; this suite needs real sockets.
   HttpOverrides.global = null;
   late Directory dir;
+  late PathProviderPlatform previousProvider;
 
   setUp(() {
+    previousProvider = PathProviderPlatform.instance;
     dir = Directory.systemTemp.createTempSync('icons_test');
     PathProviderPlatform.instance = _TempDirPathProvider(dir.path);
   });
-  tearDown(() => dir.deleteSync(recursive: true));
+  tearDown(() {
+    PathProviderPlatform.instance = previousProvider;
+    dir.deleteSync(recursive: true);
+  });
 
   test('a non-200 reply is not taken for an icon', () async {
     final server = _FlakyIconServer(limit: 1, failFirst: true);
