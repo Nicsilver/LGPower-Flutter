@@ -41,8 +41,11 @@ class _Tv extends WebOsClient {
     return answer;
   }
 
+  bool Function()? deleteClosed;
+
   @override
-  Future<TypeResult> deleteCharacters(int count) async {
+  Future<TypeResult> deleteCharacters(int count, {required bool Function() closed}) async {
+    deleteClosed = closed;
     calls.add('delete $count');
     for (var i = 0; i < count; i++) {
       field = field.substring(0, TvBackspace.from(field, field.length));
@@ -580,6 +583,18 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(KeyboardSheet), findsNothing);
       expect(tv.watching, 0);
+    });
+
+    testWidgets('closing tells a delete that is still running', (tester) async {
+      final tv = await _open(tester);
+      tv.field = 'ab';
+      await tester.tap(find.byKey(const Key('keyboard_backspace')));
+      await tester.pump();
+      expect(tv.deleteClosed!(), isFalse);
+      _closeSheet();
+      expect(tv.deleteClosed!(), isTrue);
+      await tester.pumpAndSettle();
+      expect(tv.deleteClosed!(), isTrue);
     });
 
     testWidgets('the screen can close it, also with a timer running', (tester) async {

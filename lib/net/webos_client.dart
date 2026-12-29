@@ -16,7 +16,8 @@ import '../core/wake_action.dart';
 import 'command_session.dart';
 import 'conn_report.dart';
 import 'keyboard.dart';
-import 'keyboard_logic.dart' show deleteOnTv, releaseIgnoresDeleteCount;
+import 'keyboard_logic.dart'
+    show deleteFieldChanged, deleteKeyboardClosed, deleteOnTv, releaseIgnoresDeleteCount;
 import 'picture_modes.dart';
 import 'pointer_session.dart';
 import 'power_watch.dart';
@@ -978,16 +979,23 @@ class WebOsClient {
     }
   }
 
-  Future<TypeResult> deleteCharacters(int count) async {
+  /// [closed]: the keyboard is gone, and with it the reports that would show a
+  /// move to another field.
+  Future<TypeResult> deleteCharacters(int count, {required bool Function() closed}) async {
+    // Before the question below, which can take long enough for the field to change
+    final changes = _kbdFieldChanges;
     final oneByOne = count > 1 && await _ignoresDeleteCount();
     // A run of single deletes stays on one connection, so that losing it ends
     // the run.
     final run = oneByOne ? _commandSession() : null;
-    final changes = _kbdFieldChanges;
     return deleteOnTv(
       count,
       oneByOne: oneByOne,
-      fieldChanged: () => _kbdFieldChanges != changes,
+      stopReason: () => closed()
+          ? deleteKeyboardClosed
+          : _kbdFieldChanges != changes
+              ? deleteFieldChanged
+              : null,
       send: (n) async {
         const uri = 'ssap://com.webos.service.ime/deleteCharacters';
         final payload = {'count': n};
@@ -998,9 +1006,9 @@ class WebOsClient {
     );
   }
 
-  /// Whether this TV takes one delete per call, asked once per connection. A
-  /// greeting without a webOS version falls back to the missing power service
-  /// of the 2014 sets. A wrong yes only makes a delete slower.
+  /// Whether this TV takes one delete per call, asked once per connection. Only
+  /// a TV without a power service is asked for its webOS version, which costs a
+  /// connection. No version counts as yes: that only makes a delete slower.
   Future<bool> _ignoresDeleteCount() async {
     if (tvIp.isEmpty) return false;
     await _resumeGate.wait(_resumeGateMax);
@@ -1008,23 +1016,20 @@ class WebOsClient {
     final known = session.ignoresDeleteCount;
     if (known != null) return known;
     await session.awaitReady(timeout: const Duration(seconds: 10));
-    if (session.state != CmdState.ready) return false;
-    final release = await _readOsRelease(session.ip);
-    final bool answer;
-    if (release != null) {
-      answer = releaseIgnoresDeleteCount(release);
-    } else {
-      switch (await session.send(_powerStateUri, timeoutSecs: 3)) {
-        case CmdReplyOk():
-          answer = false;
-        case CmdReplyErr(:final message) when isSsapMissingService(message):
-          answer = true;
-        default:
-          return false;
-      }
+    if (session.state != CmdState.ready || _reportsPower(session)) return false;
+    switch (await session.send(_powerStateUri, timeoutSecs: 3)) {
+      case CmdReplyErr(:final message) when isSsapMissingService(message):
+        final release = await _readOsRelease(session.ip);
+        return session.ignoresDeleteCount = release == null || releaseIgnoresDeleteCount(release);
+      case CmdReplyNeedsPairing() || CmdReplyErr(unreachable: true):
+        return false;
+      default:
+        return session.ignoresDeleteCount = false;
     }
-    return session.ignoresDeleteCount = answer;
   }
+
+  bool _reportsPower(CommandSession session) =>
+      session.ip == tvIp && PowerServiceMemory(prefs, TvStore.activeId(prefs)).seen;
 
   Future<TypeResult> sendEnterKey() async =>
       _editResult(await _execute('ssap://com.webos.service.ime/sendEnterKey'));
@@ -1435,8 +1440,7 @@ class WebOsClient {
             await followPowerState(session, _powerStateUri,
                 publish: (p) => _publish(p, listener),
                 cancelled: cancelCompleter.future,
-                reportsPower: () =>
-                    session.ip == tvIp && PowerServiceMemory(prefs, TvStore.activeId(prefs)).seen,
+                reportsPower: () => _reportsPower(session),
                 onReported: () {
                   if (session.ip == tvIp) PowerServiceMemory(prefs, TvStore.activeId(prefs)).note();
                 },

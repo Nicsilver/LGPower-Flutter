@@ -243,18 +243,22 @@ class EmptyBackspace {
 /// says.
 bool releaseIgnoresDeleteCount(String release) => release.split('.').first == '1';
 
+const deleteFieldChanged = 'Stopped deleting, the field on the TV changed';
+const deleteKeyboardClosed = 'Stopped deleting, the keyboard was closed';
+
 /// [count] deletes as one call, or with [oneByOne] as that many calls of one,
-/// each sent once the last was answered. [fieldChanged] is asked before each,
+/// each sent once the last was answered. [stopReason] is asked before each,
 /// so the rest never reaches another field.
 Future<TypeResult> deleteOnTv(
   int count, {
   required bool oneByOne,
-  required bool Function() fieldChanged,
+  required String? Function() stopReason,
   required Future<TypeResult> Function(int count) send,
 }) async {
   if (!oneByOne) return send(count);
   for (var i = 0; i < count; i++) {
-    if (fieldChanged()) return const TypeFailed('Stopped deleting, the field on the TV changed');
+    final reason = stopReason();
+    if (reason != null) return TypeFailed(reason);
     final result = await send(1);
     if (result is! Typed) return result;
   }

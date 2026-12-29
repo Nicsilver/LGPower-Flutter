@@ -12,6 +12,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/net/command_session.dart';
 import 'package:lgpower/net/keyboard.dart';
+import 'package:lgpower/net/keyboard_logic.dart';
 import 'package:lgpower/net/keyboard_probe.dart';
 import 'package:lgpower/net/ssap_messages.dart';
 import 'package:lgpower/net/typing_support.dart';
@@ -37,6 +38,15 @@ class _Tv {
   final unsubscribed = <Object?>[];
   // The greeting's payload
   Map<String, dynamic> hello = {'deviceOSReleaseVersion': '9.2.2'};
+  int greetings = 0;
+
+  /// A 2014 set: no power service, and [release] in its greeting.
+  void beWebOs1([String? release = '1.4.0']) {
+    hello = {'deviceOSReleaseVersion': ?release};
+    replies['ssap://com.webos.service.tvpower/power/getPowerState'] =
+        (id) => {'type': 'error', 'id': id, 'error': '404 no such service or method', 'payload': <String, dynamic>{}};
+  }
+
   List<Map<String, dynamic>> keyboardPushes = [];
   final replies = <String, Map<String, dynamic> Function(Object? id)>{};
   final _subs = <(WebSocket, Object?)>[];
@@ -53,6 +63,7 @@ class _Tv {
         final id = msg['id'];
         switch (msg['type']) {
           case 'hello':
+            greetings++;
             ws.add(jsonEncode({'type': 'hello', 'id': id, 'payload': hello}));
           case 'register':
             ws.add(jsonEncode({
@@ -565,7 +576,7 @@ void main() {
 
     test('Backspace and Enter are the IME calls', () async {
       final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(3), isA<Typed>());
+      expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
       expect(await client.sendEnterKey(), isA<Typed>());
       // A new session also asks for the TV's MACs
       final sent = [
@@ -574,39 +585,79 @@ void main() {
       ];
       expect(sent.map((s) => s.$1), [deleteUri, enterUri]);
       expect(sent.first.$2, {'count': 3});
+      expect(tv.greetings, 0, reason: 'a TV with a power service needs no extra connection');
+    });
+
+    test('a newer TV whose power service is not up yet keeps the batched delete', () async {
+      tv.beWebOs1('9.2.2');
+      final client = tv.client(await _prefs());
+      expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
+      expect(tv.payloadsFor(deleteUri), [{'count': 3}]);
+    });
+
+    test('a run of single deletes ends when the keyboard closes', () async {
+      tv.beWebOs1();
+      final client = tv.client(await _prefs());
+      final result = await client.deleteCharacters(5, closed: () => tv.payloadsFor(deleteUri).length == 2);
+      expect((result as TypeFailed).message, deleteKeyboardClosed);
+      expect(tv.payloadsFor(deleteUri), hasLength(2));
+    });
+
+    test('a field change while the TV is asked for its kind ends the run too', () async {
+      tv.beWebOs1();
+      const powerUri = 'ssap://com.webos.service.tvpower/power/getPowerState';
+      final missing = tv.replies[powerUri]!;
+      tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': 6}},
+        },
+      ];
+      tv.replies[powerUri] = (id) {
+        tv.push({
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': 6}, 'focusChanged': true},
+        });
+        return missing(id);
+      };
+      final client = tv.client(await _prefs());
+      final cancel = await client.watchKeyboard((_, _) {});
+      await _until(() => client.keyboardTextLength == 6);
+      final result = await client.deleteCharacters(5, closed: () => false);
+      expect((result as TypeFailed).message, deleteFieldChanged);
+      expect(tv.payloadsFor(deleteUri), isEmpty);
+      cancel();
     });
 
     test('webOS 1.x gets as many single deletes as characters', () async {
-      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      tv.beWebOs1();
       final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(3), isA<Typed>());
+      expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
       expect(tv.payloadsFor(deleteUri), [for (var i = 0; i < 3; i++) {'count': 1}]);
     });
 
     test('a greeting without a version goes by the missing power service', () async {
-      tv.hello = {};
-      tv.replies['ssap://com.webos.service.tvpower/power/getPowerState'] =
-          (id) => {'type': 'error', 'id': id, 'error': '404 no such service or method'};
+      tv.beWebOs1(null);
       final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(2), isA<Typed>());
+      expect(await client.deleteCharacters(2, closed: () => false), isA<Typed>());
       expect(tv.payloadsFor(deleteUri), [{'count': 1}, {'count': 1}]);
     });
 
     test('a run of single deletes ends on an error', () async {
-      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      tv.beWebOs1();
       var calls = 0;
       tv.replies[deleteUri] = (id) => {
             'type': 'response',
             'id': id,
             'payload': ++calls < 2 ? {'returnValue': true} : {'returnValue': false, 'errorText': 'Busy'},
           };
-      final result = await tv.client(await _prefs()).deleteCharacters(5);
+      final result = await tv.client(await _prefs()).deleteCharacters(5, closed: () => false);
       expect((result as TypeFailed).message, 'Busy');
       expect(tv.payloadsFor(deleteUri), hasLength(2));
     });
 
     test('a run of single deletes ends when the field on the TV changes', () async {
-      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      tv.beWebOs1();
       tv.keyboardPushes = [
         {
           'type': 'response',
@@ -623,7 +674,7 @@ void main() {
       final client = tv.client(await _prefs());
       final cancel = await client.watchKeyboard((_, _) {});
       await _until(() => client.keyboardTextLength == 6);
-      expect(await client.deleteCharacters(5), isA<TypeFailed>());
+      expect(await client.deleteCharacters(5, closed: () => false), isA<TypeFailed>());
       expect(tv.payloadsFor(deleteUri), hasLength(1));
       cancel();
     });
@@ -636,7 +687,7 @@ void main() {
             'payload': {'returnValue': false, 'errorText': 'Invalid parameters'},
           };
       final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(1), isA<TypeRefused>());
+      expect(await client.deleteCharacters(1, closed: () => false), isA<TypeRefused>());
       final enter = await client.sendEnterKey();
       expect((enter as TypeFailed).message, 'Invalid parameters');
     });
@@ -666,7 +717,7 @@ void main() {
       final cancel = await client.watchKeyboard((_, _) {});
       await _until(() => client.keyboardTextLength == 0);
       expect(await client.typeText('hi'), isA<Typed>());
-      final delete = await client.deleteCharacters(1);
+      final delete = await client.deleteCharacters(1, closed: () => false);
       expect((delete as TypeFailed).message, 'This TV only takes text, not Backspace or Enter');
       cancel();
     });

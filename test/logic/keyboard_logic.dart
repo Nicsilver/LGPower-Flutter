@@ -220,7 +220,7 @@ void main() {
   Future<(String, List<int>)> delete(int count, {required bool oneByOne, bool onePerCall = false}) async {
     var tv = 'abcdef';
     final calls = <int>[];
-    final result = await deleteOnTv(count, oneByOne: oneByOne, fieldChanged: () => false, send: (n) async {
+    final result = await deleteOnTv(count, oneByOne: oneByOne, stopReason: () => null, send: (n) async {
       calls.add(n);
       for (var i = 0; i < (onePerCall ? 1 : n); i++) {
         tv = tv.substring(0, TvBackspace.from(tv, tv.length));
@@ -247,7 +247,7 @@ void main() {
     late Future<void> Function() finish;
     final queue = TypeQueue((op, done) {
       if (op is DeleteOp) {
-        finish = () async => done(await deleteOnTv(op.count, oneByOne: true, fieldChanged: () => false, send: (_) async {
+        finish = () async => done(await deleteOnTv(op.count, oneByOne: true, stopReason: () => null, send: (_) async {
               sent.add('delete');
               return const Typed();
             }));
