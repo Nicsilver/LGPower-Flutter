@@ -36,6 +36,10 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(68, '1.45.2', '2026-12-30', [
+      'Hold Backspace in the keyboard to keep deleting, one letter at a time, until you let go',
+      'Old LG TVs (2014, webOS 1.x): cutting text in Direct now removes all of it on the TV',
+    ]),
     Release(67, '1.45.1', '2026-12-27', [
       'Volume and brightness now follow the TV, also when you use its own remote or change the picture mode',
       'Dragging a slider always ends on the level you let go at',
