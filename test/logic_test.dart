@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'logic/conn_report.dart' as conn_report;
 import 'logic/contact_mail.dart' as contact_mail;
 import 'logic/core.dart' as core;
+import 'logic/field_watch.dart' as field_watch;
 import 'logic/input_choices.dart' as input_choices;
 import 'logic/ir.dart' as ir;
 import 'logic/keyboard_logic.dart' as keyboard_logic;
@@ -28,6 +29,7 @@ void main() {
   group('conn_report', conn_report.main);
   group('contact_mail', contact_mail.main);
   group('core', core.main);
+  group('field_watch', field_watch.main);
   group('input_choices', input_choices.main);
   group('ir', ir.main);
   group('keyboard_logic', keyboard_logic.main);

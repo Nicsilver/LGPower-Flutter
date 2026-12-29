@@ -15,6 +15,7 @@ import '../core/tv_store.dart';
 import '../core/wake_action.dart';
 import 'command_session.dart';
 import 'conn_report.dart';
+import 'field_watch.dart';
 import 'keyboard.dart';
 import 'keyboard_logic.dart'
     show deleteFieldChanged, deleteKeyboardClosed, deleteOnTv;
@@ -966,7 +967,10 @@ class WebOsClient {
   /// Types into the TV's focused field. A permission refusal is retried
   /// through the notification route when its effect can be seen.
   Future<TypeResult> typeText(String text) async {
-    switch (await sendText(text)) {
+    _fieldWatch.inserting();
+    final sent = await sendText(text);
+    _fieldWatch.inserting();
+    switch (sent) {
       case Success():
         return const Typed();
       case NeedsPairing():
@@ -982,7 +986,7 @@ class WebOsClient {
   /// [closed]: the keyboard is gone, and with it the reports that would show a
   /// move to another field.
   Future<TypeResult> deleteCharacters(int count, {required bool Function() closed}) async {
-    final changes = _kbdFieldChanges;
+    final changes = _fieldWatch.changes;
     await _resumeGate.wait(_resumeGateMax);
     // A run stays on one connection, so that losing it ends the run
     final session = _commandSession();
@@ -990,11 +994,14 @@ class WebOsClient {
       count,
       stopReason: () => closed()
           ? deleteKeyboardClosed
-          : _kbdFieldChanges != changes
+          : _fieldWatch.changes != changes
               ? deleteFieldChanged
               : null,
-      send: (n) async => _editResult(_resultOf(await session
-          .send('ssap://com.webos.service.ime/deleteCharacters', payload: {'count': n}))),
+      send: (n) async {
+        _fieldWatch.deleting();
+        return _editResult(_resultOf(await session
+            .send('ssap://com.webos.service.ime/deleteCharacters', payload: {'count': n})));
+      },
     );
   }
 
@@ -1027,13 +1034,13 @@ class WebOsClient {
   // unknown, so it only counts when the keyboard subscription shows the text
   // length grow; without that the answer is "no" rather than a guess.
   Future<bool> _typeThroughNotification(String text) async {
-    final before = _kbdTextLength;
-    if (_kbdFocus != KeyboardFocus.focused || before < 0) return false;
+    final before = _fieldWatch.length;
+    if (_fieldWatch.focus != KeyboardFocus.focused || before == null) return false;
     final sent = await _lunaRequest('com.webos.service.ime/insertText', {'text': text, 'replace': false});
     if (sent is! Success) return false;
     final until = DateTime.now().add(const Duration(seconds: 2));
     while (DateTime.now().isBefore(until)) {
-      if (_kbdTextLength > before) return true;
+      if ((_fieldWatch.length ?? 0) > before) return true;
       await Future<void>.delayed(const Duration(milliseconds: 100));
     }
     return false;
@@ -1046,31 +1053,13 @@ class WebOsClient {
         payload: {'target': TypingSupport.browserTarget(text)},
       );
 
-  KeyboardFocus _kbdFocus = KeyboardFocus.unknown;
-  int _kbdTextLength = -1;
-  int _kbdFieldChanges = 0;
+  final _clock = Stopwatch()..start();
+  late final _fieldWatch = FieldWatch(() => _clock.elapsedMilliseconds);
 
   /// Length of the focused field's text as the TV last reported it, null when
   /// it reported none.
   @visibleForTesting
-  int? get keyboardTextLength => _kbdTextLength >= 0 ? _kbdTextLength : null;
-
-  /// True when typing no longer goes to the field it went to before [payload].
-  bool _noteKeyboardPayload(Map<String, dynamic> payload, {required bool moved}) {
-    final changed = keyboardFieldChanged(payload,
-        moved: moved, before: _kbdTextLength >= 0 ? _kbdTextLength : null);
-    if (changed) _kbdFieldChanges++;
-    final focus = parseKeyboardFocus(payload);
-    if (focus != KeyboardFocus.unknown) _kbdFocus = focus;
-    final length = keyboardTextLengthOf(payload);
-    // A focused field without a length is a hidden one; the last field's length is not its own
-    if (length != null) {
-      _kbdTextLength = length;
-    } else if (focus != KeyboardFocus.unknown) {
-      _kbdTextLength = -1;
-    }
-    return changed;
-  }
+  int? get keyboardTextLength => _fieldWatch.length;
 
   CommandSession? _versionReadFor;
 
@@ -1127,8 +1116,8 @@ class WebOsClient {
           ? session.subscribe('ssap://com.webos.service.ime/registerRemoteKeyboard', (payload) {
               if (payload == null) return;
               final moved = answered && keyboardFocusMoved(payload);
-              final changed = _noteKeyboardPayload(payload, moved: moved);
-              listener(parseKeyboardFocus(payload), moved && changed);
+              final changed = _fieldWatch.report(payload, moved: moved);
+              listener(parseKeyboardFocus(payload), changed);
               answered = true;
             })
           : null;
@@ -1140,7 +1129,7 @@ class WebOsClient {
       unawaited(session.awaitDeath().then((_) {
         if (stopped) return;
         session.unsubscribe(id);
-        _kbdTextLength = -1;
+        _fieldWatch.reset();
         listener(KeyboardFocus.unknown, false);
         attach();
       }));
@@ -1150,8 +1139,7 @@ class WebOsClient {
     return () {
       stopped = true;
       retry?.cancel();
-      _kbdFocus = KeyboardFocus.unknown;
-      _kbdTextLength = -1;
+      _fieldWatch.reset();
       unsubscribe?.call();
     };
   }

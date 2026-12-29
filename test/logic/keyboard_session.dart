@@ -501,6 +501,10 @@ void main() {
       (s) => s.answer(const TypeFailed("Can't reach the TV")),
       (s) => s.session.focusChanged(KeyboardFocus.focused, moved: true),
       (s) => s.session.focusChanged(KeyboardFocus.none),
+      // The connection dropped
+      (s) => s.session
+        ..focusChanged(KeyboardFocus.focused)
+        ..focusChanged(KeyboardFocus.unknown),
     ]) {
       final s = _Sheet();
       s.session.holdBackspace(() => true);

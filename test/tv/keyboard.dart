@@ -596,7 +596,9 @@ void main() {
       var length = 6;
       tv.keyboardPushes = [bar(length, moved: false)];
       tv.replies[deleteUri] = (id) {
-        tv.push(bar(--length));
+        // The C4 reports the new length, then once more as a move
+        tv.push(bar(--length, moved: false));
+        tv.push(bar(length));
         return {'type': 'response', 'id': id, 'payload': {'returnValue': true}};
       };
       final client = tv.client(await _prefs());
@@ -608,7 +610,7 @@ void main() {
       });
       await _until(() => client.keyboardTextLength == 6);
       expect(await client.deleteCharacters(5, closed: () => false), isA<Typed>());
-      await _until(() => reports == 6);
+      await _until(() => reports == 11);
       expect(tv.payloadsFor(deleteUri), hasLength(5));
       expect(moves, 0);
       cancel();

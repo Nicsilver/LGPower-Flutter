@@ -198,7 +198,12 @@ class KeyboardSession {
   /// [moved]: the TV says another field took over, which it reports without a
   /// "no field" in between.
   void focusChanged(KeyboardFocus value, {bool moved = false}) {
-    if (moved || value == KeyboardFocus.none) _hold++;
+    // Unknown after a known state: the connection is gone, and the next delete would open a new one
+    if (moved ||
+        value == KeyboardFocus.none ||
+        (value == KeyboardFocus.unknown && value != _focus)) {
+      _hold++;
+    }
     if (value != _focus) {
       _focus = value;
       final change = ++_focusChanges;

@@ -4,7 +4,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/net/keyboard.dart';
 import 'package:lgpower/net/keyboard_logic.dart';
-import 'package:lgpower/net/typing_support.dart';
 import 'package:lgpower/net/webos_client.dart';
 
 /// Runs nothing by itself: each test answers the call in flight when it likes.
@@ -258,26 +257,6 @@ void main() {
     await finish();
     expect(sent, ['delete 1', 'delete 1', 'delete 1', 'x']);
     expect(queue.deletePending, isFalse);
-  });
-
-  test('another field is told apart from our own deletes and late letters', () {
-    bool changed(bool focus, int? length, {required bool moved, int? before = 6}) => keyboardFieldChanged(
-          {
-            'currentWidget': {'focus': focus, 'surroundingTextLength': ?length},
-          },
-          moved: moved,
-          before: before,
-        );
-    expect(changed(false, null, moved: false), isTrue);
-    // From one field to the next the TV first repeats the old length and says the focus moved
-    expect(changed(true, 6, moved: true), isTrue);
-    expect(changed(true, 9, moved: true), isTrue);
-    expect(changed(true, null, moved: true, before: null), isTrue);
-    expect(changed(true, 5, moved: false), isFalse);
-    // The browser's address bar claims a move after a backspace
-    expect(changed(true, 5, moved: true), isFalse);
-    // The report of a letter sent before the delete can arrive during it
-    expect(changed(true, 7, moved: false), isFalse);
   });
 
   test('the mode is remembered and starts as Type and send', () async {
