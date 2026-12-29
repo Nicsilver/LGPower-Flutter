@@ -244,23 +244,6 @@ void main() {
     expect(s.sent, const [InsertOp('abc'), InsertOp('d')]);
   });
 
-  test('a move reported after our own Backspace keeps the echo', () {
-    final s = _Sheet(KeyboardMode.direct);
-    s.session.focusChanged(KeyboardFocus.focused);
-    s.type('abc');
-    s.drain();
-    s.type('ab');
-    s.session.focusChanged(KeyboardFocus.focused, moved: true);
-    expect(s.field.text, 'ab');
-    s.drain();
-    s.time += 200;
-    s.session.focusChanged(KeyboardFocus.focused, moved: true);
-    expect(s.field.text, 'ab');
-    s.time += 1000;
-    s.session.focusChanged(KeyboardFocus.focused, moved: true);
-    expect(s.field.text, '');
-  });
-
   test('moving to another field keeps a draft', () {
     final s = _Sheet();
     s.session.focusChanged(KeyboardFocus.focused);
@@ -480,16 +463,54 @@ void main() {
     expect(s.tv('key'), 'ke');
   });
 
-  test('a hold clears what the TV reports and says when it cannot', () {
+  test('a held Backspace repeats and sends nothing after the release', () {
     final s = _Sheet(KeyboardMode.direct);
-    expect(s.session.clearField(null), isFalse);
-    expect(s.session.clearField(0), isFalse);
-    s.type('ab');
-    s.type('abcd');
-    expect(s.session.clearField(9), isTrue);
+    s.type('abcdef');
     s.drain();
-    expect(s.sent.last, const DeleteOp(13));
-    expect(s.field.text, '');
-    expect(s.tv('blueberry'), '');
+    var held = true;
+    s.session.holdBackspace(() => held);
+    for (var i = 0; i < 3; i++) {
+      s.answer();
+      s.pass(KeyboardSession.repeatMs);
+    }
+    held = false;
+    s.answer();
+    for (var i = 0; i < 5; i++) {
+      s.pass(KeyboardSession.repeatMs);
+    }
+    expect(s.sent.skip(1), List.filled(4, const DeleteOp(1)));
+    expect(s.field.text, 'ab');
+    expect(s.tv(), 'ab');
+  });
+
+  test('a held Backspace skips a turn while the last delete is unanswered', () {
+    final s = _Sheet();
+    s.session.holdBackspace(() => true);
+    for (var i = 0; i < 5; i++) {
+      s.pass(KeyboardSession.repeatMs);
+    }
+    expect(s.sent, hasLength(1));
+    s.answer();
+    expect(s.sent, hasLength(1));
+    s.pass(KeyboardSession.repeatMs);
+    expect(s.sent, hasLength(2));
+  });
+
+  test('a held Backspace ends on an error or a change of field on the TV', () {
+    for (final end in <void Function(_Sheet)>[
+      (s) => s.answer(const TypeFailed("Can't reach the TV")),
+      (s) => s.session.focusChanged(KeyboardFocus.focused, moved: true),
+      (s) => s.session.focusChanged(KeyboardFocus.none),
+    ]) {
+      final s = _Sheet();
+      s.session.holdBackspace(() => true);
+      end(s);
+      s.drain();
+      for (var i = 0; i < 5; i++) {
+        s.pass(KeyboardSession.repeatMs);
+        s.drain();
+      }
+      expect(s.sent, hasLength(1));
+    }
   });
 }

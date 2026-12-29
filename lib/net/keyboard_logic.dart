@@ -239,25 +239,20 @@ class EmptyBackspace {
   }
 }
 
-/// webOS 1.x deletes one character per deleteCharacters call, whatever count
-/// says.
-bool releaseIgnoresDeleteCount(String release) => release.split('.').first == '1';
-
 const deleteFieldChanged = 'Stopped deleting, the field on the TV changed';
 const deleteKeyboardClosed = 'Stopped deleting, the keyboard was closed';
 
-/// [count] deletes as one call, or with [oneByOne] as that many calls of one,
-/// each sent once the last was answered. [stopReason] is asked before each,
-/// so the rest never reaches another field.
+/// [count] letters as that many deletes of one, each sent once the last was
+/// answered: webOS 1.x takes one per call whatever count says. [stopReason] is
+/// asked before each letter of a run, so the rest never reaches another field.
 Future<TypeResult> deleteOnTv(
   int count, {
-  required bool oneByOne,
   required String? Function() stopReason,
   required Future<TypeResult> Function(int count) send,
 }) async {
-  if (!oneByOne) return send(count);
   for (var i = 0; i < count; i++) {
-    final reason = stopReason();
+    // A lone Backspace still goes out when the sheet is closed right after it
+    final reason = count > 1 ? stopReason() : null;
     if (reason != null) return TypeFailed(reason);
     final result = await send(1);
     if (result is! Typed) return result;
@@ -323,7 +318,10 @@ class TypeQueue {
   final void Function(TypeOp, void Function(TypeResult)) _run;
   final void Function(TypeOp, TypeResult) _finished;
   final _waiting = <TypeOp>[];
-  bool _busy = false;
+  TypeOp? _current;
+
+  /// A delete the TV has not answered yet, sent or still waiting.
+  bool get deletePending => _current is DeleteOp || _waiting.any((op) => op is DeleteOp);
 
   void add(TypeOp op) {
     final last = _waiting.lastOrNull;
@@ -338,11 +336,11 @@ class TypeQueue {
   }
 
   void _next() {
-    if (_busy || _waiting.isEmpty) return;
+    if (_current != null || _waiting.isEmpty) return;
     final op = _waiting.removeAt(0);
-    _busy = true;
+    _current = op;
     _run(op, (result) {
-      _busy = false;
+      _current = null;
       if (result is! Typed) _waiting.clear();
       _finished(op, result);
       _next();

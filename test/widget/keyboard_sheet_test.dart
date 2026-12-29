@@ -32,7 +32,6 @@ class _Tv extends WebOsClient {
   @override
   Future<bool> confirmedOff() async => off;
   int watching = 0;
-  int? textLength;
 
   @override
   Future<TypeResult> typeText(String text) async {
@@ -64,9 +63,6 @@ class _Tv extends WebOsClient {
     calls.add('search "$text"');
     return openResult;
   }
-
-  @override
-  int? get keyboardTextLength => textLength;
 
   @override
   Future<void> refreshSoftwareVersion() async => onRefresh?.call();
@@ -432,26 +428,27 @@ void main() {
   });
 
   group('the Backspace button', () {
-    testWidgets('a tap is one Backspace; a hold repeats while the TV reports no length', (tester) async {
+    testWidgets('a tap is one Backspace; a hold repeats until the finger lifts or slides off', (tester) async {
       final tv = await _open(tester);
+      tv.field = 'abcdefghijklmnop';
       await _tap(tester, 'keyboard_backspace');
       expect(tv.calls, ['delete 1']);
-      tv.calls.clear();
-      final hold = await tester.startGesture(tester.getCenter(_key('keyboard_backspace')));
-      await tester.pump(const Duration(milliseconds: 600));
-      await tester.pump(const Duration(milliseconds: 100));
-      await tester.pump(const Duration(milliseconds: 100));
-      await hold.up();
-      final held = tv.calls.length;
-      expect(held, greaterThanOrEqualTo(3));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(tv.calls.length, held);
 
-      tv.calls.clear();
-      tv.textLength = 7;
-      await tester.longPress(_key('keyboard_backspace'));
-      await tester.pump(const Duration(milliseconds: 500));
-      expect(tv.calls, ['delete 7']);
+      for (final slide in [false, true]) {
+        tv.calls.clear();
+        final hold = await tester.startGesture(tester.getCenter(_key('keyboard_backspace')));
+        await tester.pump(const Duration(milliseconds: 600));
+        for (var i = 0; i < 3; i++) {
+          await tester.pump(const Duration(milliseconds: 60));
+        }
+        slide ? await hold.moveBy(const Offset(-60, 0)) : await hold.up();
+        final held = tv.calls.length;
+        expect(held, greaterThanOrEqualTo(3));
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(tv.calls.length, held, reason: slide ? 'slid off' : 'lifted');
+        expect(tv.calls.toSet(), {'delete 1'});
+        if (slide) await hold.up();
+      }
     });
   });
 

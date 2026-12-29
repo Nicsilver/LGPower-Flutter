@@ -4,7 +4,6 @@ import 'dart:math';
 import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 
 import '../../../core/haptics.dart';
@@ -56,7 +55,8 @@ class KeyboardSheet extends StatefulWidget {
 enum _Ime { send, direct, search }
 
 class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField {
-  static const _repeatEvery = Duration(milliseconds: 100);
+  // As far as Android lets a held finger stray from a button
+  static const _backspaceReach = Rect.fromLTRB(-8, -8, 56, 56);
 
   late final WebOsClient _client = widget.controller.client;
   late final String? _tv;
@@ -69,7 +69,7 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
   Future<void Function()>? _watch;
   final _clock = clock.stopwatch()..start();
   final _timers = <Timer>[];
-  Timer? _repeat;
+  bool _onBackspace = false;
   int? _eventOffset;
 
   bool get _open => mounted && (_route?.isActive ?? true);
@@ -85,7 +85,10 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
       run: (op, done) => unawaited(_run(op).then(done)),
       saveMode: (mode) => unawaited(KeyboardMode.save(_client.prefs, mode)),
       now: _now,
-      later: (delay, action) => _timers.add(Timer(delay, action)),
+      // A held Backspace adds one many times a second
+      later: (delay, action) => _timers
+        ..removeWhere((timer) => !timer.isActive)
+        ..add(Timer(delay, action)),
       backspaceGapMs: defaultTargetPlatform == TargetPlatform.iOS
           ? EmptyBackspace.iosGapMs
           : EmptyBackspace.repeatGapMs,
@@ -116,7 +119,6 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
     // The subscription may still be waiting for the session when the sheet
     // goes; it is cancelled as soon as it exists.
     unawaited(_watch?.then((cancel) => cancel()));
-    _repeat?.cancel();
     for (final timer in _timers) {
       timer.cancel();
     }
@@ -221,14 +223,8 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
 
   void _holdBackspace() {
     Haptics.medium();
-    if (_session.clearField(_client.keyboardTextLength)) return;
-    _session.backspaceButton();
-    _repeat = Timer.periodic(_repeatEvery, (_) => _session.backspaceButton());
-  }
-
-  void _releaseBackspace() {
-    _repeat?.cancel();
-    _repeat = null;
+    _session.holdBackspace(
+        () => _onBackspace && _open && _session.buttons == FieldButtons.keys);
   }
 
   void _tap(VoidCallback action) {
@@ -523,9 +519,6 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
     required Widget child,
     Key? key,
     VoidCallback? onLongPress,
-    VoidCallback? onSemanticsLongPress,
-    Map<CustomSemanticsAction, VoidCallback>? actions,
-    String? longPressHint,
   }) =>
       Semantics(
         key: key,
@@ -533,9 +526,6 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
         button: true,
         label: label,
         onTap: onTap,
-        onLongPress: onSemanticsLongPress,
-        onLongPressHint: longPressHint,
-        customSemanticsActions: actions,
         excludeSemantics: true,
         child: InkResponse(
           radius: 24,
@@ -546,28 +536,20 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
         ),
       );
 
-  Widget _backspaceButton(ThemeConfig theme) {
-    const clear = "Clear the TV's field";
-    // TalkBack names the long press; VoiceOver only offers it as an action of its own
-    final ios = defaultTargetPlatform == TargetPlatform.iOS;
-    void hold() {
-      _holdBackspace();
-      _releaseBackspace();
-    }
-
-    return Listener(
-      onPointerUp: (_) => _releaseBackspace(),
-      onPointerCancel: (_) => _releaseBackspace(),
-      child: _iconButton(
-        key: const Key('keyboard_backspace'),
-        label: 'Backspace on the TV',
-        onTap: () => _tap(_session.backspaceButton),
-        onLongPress: _holdBackspace,
-        onSemanticsLongPress: ios ? null : hold,
-        longPressHint: ios ? null : clear,
-        actions: ios ? {const CustomSemanticsAction(label: clear): hold} : null,
-        child: AppIcon('ic_kb_backspace', color: theme.primaryText),
-      ),
-    );
-  }
+  // The long press gesture itself says nothing once the finger has slid away
+  Widget _backspaceButton(ThemeConfig theme) => Listener(
+        onPointerDown: (_) => _onBackspace = true,
+        onPointerMove: (event) {
+          if (!_backspaceReach.contains(event.localPosition)) _onBackspace = false;
+        },
+        onPointerUp: (_) => _onBackspace = false,
+        onPointerCancel: (_) => _onBackspace = false,
+        child: _iconButton(
+          key: const Key('keyboard_backspace'),
+          label: 'Backspace on the TV',
+          onTap: () => _tap(_session.backspaceButton),
+          onLongPress: _holdBackspace,
+          child: AppIcon('ic_kb_backspace', color: theme.primaryText),
+        ),
+      );
 }

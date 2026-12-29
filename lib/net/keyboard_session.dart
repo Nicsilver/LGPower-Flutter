@@ -49,22 +49,13 @@ class KeyboardSession {
     required this._later,
     int backspaceGapMs = EmptyBackspace.repeatGapMs,
   }) : _backspace = EmptyBackspace(backspaceGapMs) {
-    _queue = TypeQueue((op, done) {
-      if (op is DeleteOp) _deleting = true;
-      run(op, (result) {
-        if (op is DeleteOp) {
-          _deleting = false;
-          _deletedAt = _now();
-        }
-        done(result);
-      });
-    }, _finished);
+    _queue = TypeQueue(run, _finished);
   }
 
   // A focus report can flicker while the TV redraws or its keyboard opens
   static const fieldGoneMs = 700;
   static const doubleTapMs = 300;
-  static const deleteEchoMs = 500;
+  static const repeatMs = 55;
   static final _lineBreaks = RegExp('\r\n|\r|\n');
 
   final KeyboardField field;
@@ -87,8 +78,8 @@ class KeyboardSession {
   String _sent = '';
   String _lastText = '';
   int _draftSentAt = -(1 << 52);
-  bool _deleting = false;
-  int _deletedAt = -(1 << 52);
+  // Which press of the sheet's Backspace may still repeat
+  int _hold = 0;
 
   KeyboardMode get mode => _mode;
   bool get searchOnly => _searchOnly;
@@ -176,20 +167,16 @@ class KeyboardSession {
     }
   }
 
-  /// Backspace held. [tvLength] is the text length the TV reports; false when it
-  /// reports none, so the caller repeats single backspaces for as long as the
-  /// button is held.
-  bool clearField(int? tvLength) {
-    if (_searchOnly || tvLength == null || tvLength <= 0) return false;
-    // Letters still waiting are not in the TV's count yet, and a backspace too many does nothing.
-    // The count is in UTF-16 units, so emoji only make it larger than needed
-    final count = tvLength + (direct ? _sent.runes.length : 0);
-    if (direct) {
-      _sent = '';
-      _show('');
-    }
-    _delete(count);
-    return true;
+  /// The sheet's Backspace held: one letter now, then more for as long as
+  /// [held] says so.
+  void holdBackspace(bool Function() held) => _repeatBackspace(++_hold, held);
+
+  void _repeatBackspace(int press, bool Function() held) {
+    // Skipped rather than queued while the TV is behind, so nothing runs on after the release
+    if (!_queue.deletePending) backspaceButton();
+    _later(const Duration(milliseconds: repeatMs), () {
+      if (press == _hold && held()) _repeatBackspace(press, held);
+    });
   }
 
   void switchMode(KeyboardMode to) {
@@ -211,6 +198,7 @@ class KeyboardSession {
   /// [moved]: the TV says another field took over, which it reports without a
   /// "no field" in between.
   void focusChanged(KeyboardFocus value, {bool moved = false}) {
+    if (moved || value == KeyboardFocus.none) _hold++;
     if (value != _focus) {
       _focus = value;
       final change = ++_focusChanges;
@@ -227,13 +215,7 @@ class KeyboardSession {
         });
       }
     }
-    // The browser's address bar also claims a move after a backspace of ours
-    if (moved &&
-        value == KeyboardFocus.focused &&
-        !_deleting &&
-        _now() - _deletedAt >= deleteEchoMs) {
-      _dropEcho();
-    }
+    if (moved && value == KeyboardFocus.focused) _dropEcho();
     field.render();
   }
 
@@ -300,6 +282,7 @@ class KeyboardSession {
   }
 
   void _finished(TypeOp op, TypeResult result) {
+    if (result is! Typed) _hold++;
     if (result is! Typed || op is SendDraftOp || op is SearchOp) _sending = false;
     switch (result) {
       case Typed():

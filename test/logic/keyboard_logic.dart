@@ -215,40 +215,36 @@ void main() {
     expect(c.sent, const [InsertOp('a'), InsertOp('c')]);
   });
 
-  /// Backspaces a field as the TV would; [onePerCall] is webOS 1.4, which
-  /// takes one character whatever the count.
-  Future<(String, List<int>)> delete(int count, {required bool oneByOne, bool onePerCall = false}) async {
+  test('a run is one call of one for each letter', () async {
     var tv = 'abcdef';
     final calls = <int>[];
-    final result = await deleteOnTv(count, oneByOne: oneByOne, stopReason: () => null, send: (n) async {
+    final result = await deleteOnTv(4, stopReason: () => null, send: (n) async {
       calls.add(n);
-      for (var i = 0; i < (onePerCall ? 1 : n); i++) {
-        tv = tv.substring(0, TvBackspace.from(tv, tv.length));
-      }
+      tv = tv.substring(0, TvBackspace.from(tv, tv.length));
       return const Typed();
     });
     expect(result, isA<Typed>());
-    return (tv, calls);
-  }
-
-  test('one batched delete, or as many single ones on a TV that ignores the count', () async {
-    final batched = await delete(4, oneByOne: false);
-    expect(batched.$1, 'ab');
-    expect(batched.$2, [4]);
-    final singles = await delete(4, oneByOne: true, onePerCall: true);
-    expect(singles.$1, 'ab');
-    expect(singles.$2, [1, 1, 1, 1]);
-    // Never more than asked, should a TV that honours the count be taken for the other kind
-    expect((await delete(4, oneByOne: true)).$1, 'ab');
+    expect(tv, 'ab');
+    expect(calls, [1, 1, 1, 1]);
   });
 
-  test('letters typed during a run of single deletes go after it', () async {
+  test('a lone Backspace still goes out after the sheet closes', () async {
+    var sent = 0;
+    final result = await deleteOnTv(1, stopReason: () => deleteKeyboardClosed, send: (_) async {
+      sent++;
+      return const Typed();
+    });
+    expect(result, isA<Typed>());
+    expect(sent, 1);
+  });
+
+  test('a cut goes letter by letter ahead of later letters', () async {
     final sent = <String>[];
     late Future<void> Function() finish;
     final queue = TypeQueue((op, done) {
       if (op is DeleteOp) {
-        finish = () async => done(await deleteOnTv(op.count, oneByOne: true, stopReason: () => null, send: (_) async {
-              sent.add('delete');
+        finish = () async => done(await deleteOnTv(op.count, stopReason: () => null, send: (n) async {
+              sent.add('delete $n');
               return const Typed();
             }));
       } else if (op is InsertOp) {
@@ -258,15 +254,10 @@ void main() {
     }, (_, _) {});
     queue.add(const DeleteOp(3));
     queue.add(const InsertOp('x'));
+    expect(queue.deletePending, isTrue);
     await finish();
-    expect(sent, ['delete', 'delete', 'delete', 'x']);
-  });
-
-  test('only webOS 1.x ignores the delete count', () {
-    expect(releaseIgnoresDeleteCount('1.4.0'), isTrue);
-    for (final release in ['3.9.0', '9.2.2', '11.2.0', '10']) {
-      expect(releaseIgnoresDeleteCount(release), isFalse, reason: release);
-    }
+    expect(sent, ['delete 1', 'delete 1', 'delete 1', 'x']);
+    expect(queue.deletePending, isFalse);
   });
 
   test('another field is told apart from our own deletes and late letters', () {

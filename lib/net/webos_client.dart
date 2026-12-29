@@ -4,7 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 import 'package:flutter/painting.dart' show Color;
 import 'package:palette_generator/palette_generator.dart';
 import 'package:path_provider/path_provider.dart';
@@ -17,12 +17,12 @@ import 'command_session.dart';
 import 'conn_report.dart';
 import 'keyboard.dart';
 import 'keyboard_logic.dart'
-    show deleteFieldChanged, deleteKeyboardClosed, deleteOnTv, releaseIgnoresDeleteCount;
+    show deleteFieldChanged, deleteKeyboardClosed, deleteOnTv;
 import 'picture_modes.dart';
 import 'pointer_session.dart';
 import 'power_watch.dart';
 import 'resume_check.dart';
-import 'ssap_messages.dart' show isSsapMissingService, isSsapPermissionError;
+import 'ssap_messages.dart' show isSsapPermissionError;
 import 'typing_support.dart';
 import 'wol.dart' as wol;
 import 'ws_connect.dart';
@@ -982,50 +982,20 @@ class WebOsClient {
   /// [closed]: the keyboard is gone, and with it the reports that would show a
   /// move to another field.
   Future<TypeResult> deleteCharacters(int count, {required bool Function() closed}) async {
-    // Before the question below, which can take long enough for the field to change
     final changes = _kbdFieldChanges;
-    final oneByOne = count > 1 && await _ignoresDeleteCount();
-    // A run of single deletes stays on one connection, so that losing it ends
-    // the run.
-    final run = oneByOne ? _commandSession() : null;
+    await _resumeGate.wait(_resumeGateMax);
+    // A run stays on one connection, so that losing it ends the run
+    final session = _commandSession();
     return deleteOnTv(
       count,
-      oneByOne: oneByOne,
       stopReason: () => closed()
           ? deleteKeyboardClosed
           : _kbdFieldChanges != changes
               ? deleteFieldChanged
               : null,
-      send: (n) async {
-        const uri = 'ssap://com.webos.service.ime/deleteCharacters';
-        final payload = {'count': n};
-        return _editResult(run == null
-            ? await _execute(uri, payload: payload)
-            : _resultOf(await run.send(uri, payload: payload)));
-      },
+      send: (n) async => _editResult(_resultOf(await session
+          .send('ssap://com.webos.service.ime/deleteCharacters', payload: {'count': n}))),
     );
-  }
-
-  /// Whether this TV takes one delete per call, asked once per connection. Only
-  /// a TV without a power service is asked for its webOS version, which costs a
-  /// connection. No version counts as yes: that only makes a delete slower.
-  Future<bool> _ignoresDeleteCount() async {
-    if (tvIp.isEmpty) return false;
-    await _resumeGate.wait(_resumeGateMax);
-    final session = _commandSession();
-    final known = session.ignoresDeleteCount;
-    if (known != null) return known;
-    await session.awaitReady(timeout: const Duration(seconds: 10));
-    if (session.state != CmdState.ready || _reportsPower(session)) return false;
-    switch (await session.send(_powerStateUri, timeoutSecs: 3)) {
-      case CmdReplyErr(:final message) when isSsapMissingService(message):
-        final release = await _readOsRelease(session.ip);
-        return session.ignoresDeleteCount = release == null || releaseIgnoresDeleteCount(release);
-      case CmdReplyNeedsPairing() || CmdReplyErr(unreachable: true):
-        return false;
-      default:
-        return session.ignoresDeleteCount = false;
-    }
   }
 
   bool _reportsPower(CommandSession session) =>
@@ -1082,10 +1052,14 @@ class WebOsClient {
 
   /// Length of the focused field's text as the TV last reported it, null when
   /// it reported none.
+  @visibleForTesting
   int? get keyboardTextLength => _kbdTextLength >= 0 ? _kbdTextLength : null;
 
-  void _noteKeyboardPayload(Map<String, dynamic> payload, {required bool moved}) {
-    if (keyboardFieldChanged(payload, moved: moved, before: keyboardTextLength)) _kbdFieldChanges++;
+  /// True when typing no longer goes to the field it went to before [payload].
+  bool _noteKeyboardPayload(Map<String, dynamic> payload, {required bool moved}) {
+    final changed = keyboardFieldChanged(payload,
+        moved: moved, before: _kbdTextLength >= 0 ? _kbdTextLength : null);
+    if (changed) _kbdFieldChanges++;
     final focus = parseKeyboardFocus(payload);
     if (focus != KeyboardFocus.unknown) _kbdFocus = focus;
     final length = keyboardTextLengthOf(payload);
@@ -1095,6 +1069,7 @@ class WebOsClient {
     } else if (focus != KeyboardFocus.unknown) {
       _kbdTextLength = -1;
     }
+    return changed;
   }
 
   CommandSession? _versionReadFor;
@@ -1126,16 +1101,14 @@ class WebOsClient {
               'ssap://com.webos.service.tv.systemproperty/getSystemInfo',
               {'keys': ['firmwareVersion', 'sdkVersion']}));
       if (version != null && session.ip == tvIp) await TypingSupport.noteVersion(prefs, version);
-      // Ahead of the first delete, which would otherwise wait for it
-      await _ignoresDeleteCount();
     } catch (_) {
       // A missing version only means the refusal mark ages out instead.
     }
   }
 
   /// Holds the TV's remote-keyboard subscription on the shared command
-  /// session and reports whether a text field has focus, and whether the focus
-  /// moved. Returns the cancel function; a session that is not ready in time just never reports, and one
+  /// session and reports whether a text field has focus, and whether another
+  /// field took over. Returns the cancel function; a session that is not ready in time just never reports, and one
   /// that dies is followed by the next.
   Future<void Function()> watchKeyboard(
       void Function(KeyboardFocus, bool moved) listener) async {
@@ -1154,8 +1127,8 @@ class WebOsClient {
           ? session.subscribe('ssap://com.webos.service.ime/registerRemoteKeyboard', (payload) {
               if (payload == null) return;
               final moved = answered && keyboardFocusMoved(payload);
-              _noteKeyboardPayload(payload, moved: moved);
-              listener(parseKeyboardFocus(payload), moved);
+              final changed = _noteKeyboardPayload(payload, moved: moved);
+              listener(parseKeyboardFocus(payload), moved && changed);
               answered = true;
             })
           : null;

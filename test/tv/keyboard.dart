@@ -36,17 +36,6 @@ class _Tv {
   Map<String, dynamic> Function(Object? id)? insertTextReply;
   final seenRequests = <Map<String, dynamic>>[];
   final unsubscribed = <Object?>[];
-  // The greeting's payload
-  Map<String, dynamic> hello = {'deviceOSReleaseVersion': '9.2.2'};
-  int greetings = 0;
-
-  /// A 2014 set: no power service, and [release] in its greeting.
-  void beWebOs1([String? release = '1.4.0']) {
-    hello = {'deviceOSReleaseVersion': ?release};
-    replies['ssap://com.webos.service.tvpower/power/getPowerState'] =
-        (id) => {'type': 'error', 'id': id, 'error': '404 no such service or method', 'payload': <String, dynamic>{}};
-  }
-
   List<Map<String, dynamic>> keyboardPushes = [];
   final replies = <String, Map<String, dynamic> Function(Object? id)>{};
   final _subs = <(WebSocket, Object?)>[];
@@ -62,9 +51,6 @@ class _Tv {
         final msg = jsonDecode(raw as String) as Map<String, dynamic>;
         final id = msg['id'];
         switch (msg['type']) {
-          case 'hello':
-            greetings++;
-            ws.add(jsonEncode({'type': 'hello', 'id': id, 'payload': hello}));
           case 'register':
             ws.add(jsonEncode({
               'type': 'registered',
@@ -118,8 +104,7 @@ class _Tv {
 
   SocketConnector get connector => (url) => WebSocket.connect('ws://127.0.0.1:${_server.port}');
 
-  WebOsClient client(Prefs prefs) =>
-      WebOsClient(prefs, commandSessionFactory: sessions, helloConnector: connector);
+  WebOsClient client(Prefs prefs) => WebOsClient(prefs, commandSessionFactory: sessions);
 
   List<Object?> payloadsFor(String uri) => [
         for (final r in seenRequests)
@@ -576,7 +561,7 @@ void main() {
 
     test('Backspace and Enter are the IME calls', () async {
       final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
+      expect(await client.deleteCharacters(1, closed: () => false), isA<Typed>());
       expect(await client.sendEnterKey(), isA<Typed>());
       // A new session also asks for the TV's MACs
       final sent = [
@@ -584,67 +569,52 @@ void main() {
           if ((r['uri'] as String).contains('.ime/')) (r['uri'], r['payload']),
       ];
       expect(sent.map((s) => s.$1), [deleteUri, enterUri]);
-      expect(sent.first.$2, {'count': 3});
-      expect(tv.greetings, 0, reason: 'a TV with a power service needs no extra connection');
+      expect(sent.first.$2, {'count': 1});
     });
 
-    test('a newer TV whose power service is not up yet keeps the batched delete', () async {
-      tv.beWebOs1('9.2.2');
+    test('several letters go as that many deletes of one', () async {
       final client = tv.client(await _prefs());
       expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
-      expect(tv.payloadsFor(deleteUri), [{'count': 3}]);
+      expect(tv.payloadsFor(deleteUri), [for (var i = 0; i < 3; i++) {'count': 1}]);
     });
 
-    test('a run of single deletes ends when the keyboard closes', () async {
-      tv.beWebOs1();
+    test('a run of deletes ends when the keyboard closes', () async {
       final client = tv.client(await _prefs());
       final result = await client.deleteCharacters(5, closed: () => tv.payloadsFor(deleteUri).length == 2);
       expect((result as TypeFailed).message, deleteKeyboardClosed);
       expect(tv.payloadsFor(deleteUri), hasLength(2));
     });
 
-    test('a field change while the TV is asked for its kind ends the run too', () async {
-      tv.beWebOs1();
-      const powerUri = 'ssap://com.webos.service.tvpower/power/getPowerState';
-      final missing = tv.replies[powerUri]!;
-      tv.keyboardPushes = [
-        {
-          'type': 'response',
-          'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': 6}},
-        },
-      ];
-      tv.replies[powerUri] = (id) {
-        tv.push({
-          'type': 'response',
-          'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': 6}, 'focusChanged': true},
-        });
-        return missing(id);
+    test("the address bar's focus reports neither end a run nor count as another field", () async {
+      Map<String, dynamic> bar(int length, {bool moved = true}) => {
+            'type': 'response',
+            'payload': {
+              'currentWidget': {'focus': true, 'contentType': 'url', 'surroundingTextLength': length},
+              'focusChanged': moved,
+            },
+          };
+      var length = 6;
+      tv.keyboardPushes = [bar(length, moved: false)];
+      tv.replies[deleteUri] = (id) {
+        tv.push(bar(--length));
+        return {'type': 'response', 'id': id, 'payload': {'returnValue': true}};
       };
       final client = tv.client(await _prefs());
-      final cancel = await client.watchKeyboard((_, _) {});
+      var reports = 0;
+      var moves = 0;
+      final cancel = await client.watchKeyboard((_, moved) {
+        reports++;
+        if (moved) moves++;
+      });
       await _until(() => client.keyboardTextLength == 6);
-      final result = await client.deleteCharacters(5, closed: () => false);
-      expect((result as TypeFailed).message, deleteFieldChanged);
-      expect(tv.payloadsFor(deleteUri), isEmpty);
+      expect(await client.deleteCharacters(5, closed: () => false), isA<Typed>());
+      await _until(() => reports == 6);
+      expect(tv.payloadsFor(deleteUri), hasLength(5));
+      expect(moves, 0);
       cancel();
     });
 
-    test('webOS 1.x gets as many single deletes as characters', () async {
-      tv.beWebOs1();
-      final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(3, closed: () => false), isA<Typed>());
-      expect(tv.payloadsFor(deleteUri), [for (var i = 0; i < 3; i++) {'count': 1}]);
-    });
-
-    test('a greeting without a version goes by the missing power service', () async {
-      tv.beWebOs1(null);
-      final client = tv.client(await _prefs());
-      expect(await client.deleteCharacters(2, closed: () => false), isA<Typed>());
-      expect(tv.payloadsFor(deleteUri), [{'count': 1}, {'count': 1}]);
-    });
-
-    test('a run of single deletes ends on an error', () async {
-      tv.beWebOs1();
+    test('a run of deletes ends on an error', () async {
       var calls = 0;
       tv.replies[deleteUri] = (id) => {
             'type': 'response',
@@ -656,8 +626,7 @@ void main() {
       expect(tv.payloadsFor(deleteUri), hasLength(2));
     });
 
-    test('a run of single deletes ends when the field on the TV changes', () async {
-      tv.beWebOs1();
+    test('a run of deletes ends when the field on the TV changes', () async {
       tv.keyboardPushes = [
         {
           'type': 'response',
