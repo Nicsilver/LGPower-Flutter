@@ -119,6 +119,10 @@ class CommandSession {
   /// out), as opposed to the socket just dropping.
   bool pairingRejected = false;
 
+  /// Whether this TV takes one delete per deleteCharacters call, null until
+  /// asked.
+  bool? ignoresDeleteCount;
+
   /// The socket completed its upgrade. A session that died without getting
   /// this far stalled in connect/TLS, which says nothing about the TV being
   /// in standby.

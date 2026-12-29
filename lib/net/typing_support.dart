@@ -1,5 +1,6 @@
 import '../core/prefs.dart';
 import '../core/tv_store.dart';
+import 'keyboard.dart';
 
 /// Whether a saved TV accepts typed text from this app, remembered per TV so
 /// the keyboard stops offering something that cannot work. Set only by a real
@@ -77,4 +78,16 @@ int? keyboardTextLengthOf(Map<String, dynamic>? payload) {
   if (widget is! Map) return null;
   final n = widget['surroundingTextLength'];
   return n is int ? n : null;
+}
+
+/// True when a report means typing no longer goes to the same field. [before]
+/// is the length reported until now. Our own backspace can claim a focus change
+/// too (the browser's address bar), but it always shortens the text, while a
+/// move to another field first repeats the old field's length.
+bool keyboardFieldChanged(Map<String, dynamic>? payload, {required bool moved, required int? before}) {
+  final focus = parseKeyboardFocus(payload);
+  if (focus == KeyboardFocus.none) return true;
+  if (focus != KeyboardFocus.focused || !moved) return false;
+  final length = keyboardTextLengthOf(payload);
+  return length == null || before == null || length >= before;
 }

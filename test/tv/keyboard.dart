@@ -35,6 +35,8 @@ class _Tv {
   Map<String, dynamic> Function(Object? id)? insertTextReply;
   final seenRequests = <Map<String, dynamic>>[];
   final unsubscribed = <Object?>[];
+  // The greeting's payload
+  Map<String, dynamic> hello = {'deviceOSReleaseVersion': '9.2.2'};
   List<Map<String, dynamic>> keyboardPushes = [];
   final replies = <String, Map<String, dynamic> Function(Object? id)>{};
   final _subs = <(WebSocket, Object?)>[];
@@ -50,6 +52,8 @@ class _Tv {
         final msg = jsonDecode(raw as String) as Map<String, dynamic>;
         final id = msg['id'];
         switch (msg['type']) {
+          case 'hello':
+            ws.add(jsonEncode({'type': 'hello', 'id': id, 'payload': hello}));
           case 'register':
             ws.add(jsonEncode({
               'type': 'registered',
@@ -87,6 +91,12 @@ class _Tv {
 
   int get subscriptions => _subs.length;
 
+  void push(Map<String, dynamic> frame) {
+    for (final (sub, subId) in _subs) {
+      sub.add(jsonEncode({...frame, 'id': subId}));
+    }
+  }
+
   Future<void> dropClients() async {
     for (final (ws, _) in _subs) {
       await ws.close();
@@ -97,7 +107,13 @@ class _Tv {
 
   SocketConnector get connector => (url) => WebSocket.connect('ws://127.0.0.1:${_server.port}');
 
-  WebOsClient client(Prefs prefs) => WebOsClient(prefs, commandSessionFactory: sessions);
+  WebOsClient client(Prefs prefs) =>
+      WebOsClient(prefs, commandSessionFactory: sessions, helloConnector: connector);
+
+  List<Object?> payloadsFor(String uri) => [
+        for (final r in seenRequests)
+          if (r['uri'] == uri) r['payload'],
+      ];
 
   CommandSession Function(String, Prefs) get sessions =>
       (ip, p) => CommandSession(ip, p, connector: connector);
@@ -558,6 +574,58 @@ void main() {
       ];
       expect(sent.map((s) => s.$1), [deleteUri, enterUri]);
       expect(sent.first.$2, {'count': 3});
+    });
+
+    test('webOS 1.x gets as many single deletes as characters', () async {
+      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      final client = tv.client(await _prefs());
+      expect(await client.deleteCharacters(3), isA<Typed>());
+      expect(tv.payloadsFor(deleteUri), [for (var i = 0; i < 3; i++) {'count': 1}]);
+    });
+
+    test('a greeting without a version goes by the missing power service', () async {
+      tv.hello = {};
+      tv.replies['ssap://com.webos.service.tvpower/power/getPowerState'] =
+          (id) => {'type': 'error', 'id': id, 'error': '404 no such service or method'};
+      final client = tv.client(await _prefs());
+      expect(await client.deleteCharacters(2), isA<Typed>());
+      expect(tv.payloadsFor(deleteUri), [{'count': 1}, {'count': 1}]);
+    });
+
+    test('a run of single deletes ends on an error', () async {
+      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      var calls = 0;
+      tv.replies[deleteUri] = (id) => {
+            'type': 'response',
+            'id': id,
+            'payload': ++calls < 2 ? {'returnValue': true} : {'returnValue': false, 'errorText': 'Busy'},
+          };
+      final result = await tv.client(await _prefs()).deleteCharacters(5);
+      expect((result as TypeFailed).message, 'Busy');
+      expect(tv.payloadsFor(deleteUri), hasLength(2));
+    });
+
+    test('a run of single deletes ends when the field on the TV changes', () async {
+      tv.hello = {'deviceOSReleaseVersion': '1.4.0'};
+      tv.keyboardPushes = [
+        {
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': 6}},
+        },
+      ];
+      tv.replies[deleteUri] = (id) {
+        tv.push({
+          'type': 'response',
+          'payload': {'currentWidget': {'focus': false}},
+        });
+        return {'type': 'response', 'id': id, 'payload': {'returnValue': true}};
+      };
+      final client = tv.client(await _prefs());
+      final cancel = await client.watchKeyboard((_, _) {});
+      await _until(() => client.keyboardTextLength == 6);
+      expect(await client.deleteCharacters(5), isA<TypeFailed>());
+      expect(tv.payloadsFor(deleteUri), hasLength(1));
+      cancel();
     });
 
     test('a permission error is a refusal, any other a plain failure', () async {

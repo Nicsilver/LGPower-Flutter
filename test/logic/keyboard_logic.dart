@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:lgpower/core/prefs.dart';
 import 'package:lgpower/net/keyboard.dart';
 import 'package:lgpower/net/keyboard_logic.dart';
+import 'package:lgpower/net/typing_support.dart';
 import 'package:lgpower/net/webos_client.dart';
 
 /// Runs nothing by itself: each test answers the call in flight when it likes.
@@ -212,6 +213,80 @@ void main() {
     expect((c.failures.single as TypeFailed).message, 'gone');
     c.queue.add(const InsertOp('c'));
     expect(c.sent, const [InsertOp('a'), InsertOp('c')]);
+  });
+
+  /// Backspaces a field as the TV would; [onePerCall] is webOS 1.4, which
+  /// takes one character whatever the count.
+  Future<(String, List<int>)> delete(int count, {required bool oneByOne, bool onePerCall = false}) async {
+    var tv = 'abcdef';
+    final calls = <int>[];
+    final result = await deleteOnTv(count, oneByOne: oneByOne, fieldChanged: () => false, send: (n) async {
+      calls.add(n);
+      for (var i = 0; i < (onePerCall ? 1 : n); i++) {
+        tv = tv.substring(0, TvBackspace.from(tv, tv.length));
+      }
+      return const Typed();
+    });
+    expect(result, isA<Typed>());
+    return (tv, calls);
+  }
+
+  test('one batched delete, or as many single ones on a TV that ignores the count', () async {
+    final batched = await delete(4, oneByOne: false);
+    expect(batched.$1, 'ab');
+    expect(batched.$2, [4]);
+    final singles = await delete(4, oneByOne: true, onePerCall: true);
+    expect(singles.$1, 'ab');
+    expect(singles.$2, [1, 1, 1, 1]);
+    // Never more than asked, should a TV that honours the count be taken for the other kind
+    expect((await delete(4, oneByOne: true)).$1, 'ab');
+  });
+
+  test('letters typed during a run of single deletes go after it', () async {
+    final sent = <String>[];
+    late Future<void> Function() finish;
+    final queue = TypeQueue((op, done) {
+      if (op is DeleteOp) {
+        finish = () async => done(await deleteOnTv(op.count, oneByOne: true, fieldChanged: () => false, send: (_) async {
+              sent.add('delete');
+              return const Typed();
+            }));
+      } else if (op is InsertOp) {
+        sent.add(op.text);
+        done(const Typed());
+      }
+    }, (_, _) {});
+    queue.add(const DeleteOp(3));
+    queue.add(const InsertOp('x'));
+    await finish();
+    expect(sent, ['delete', 'delete', 'delete', 'x']);
+  });
+
+  test('only webOS 1.x ignores the delete count', () {
+    expect(releaseIgnoresDeleteCount('1.4.0'), isTrue);
+    for (final release in ['3.9.0', '9.2.2', '11.2.0', '10']) {
+      expect(releaseIgnoresDeleteCount(release), isFalse, reason: release);
+    }
+  });
+
+  test('another field is told apart from our own deletes and late letters', () {
+    bool changed(bool focus, int? length, {required bool moved, int? before = 6}) => keyboardFieldChanged(
+          {
+            'currentWidget': {'focus': focus, 'surroundingTextLength': ?length},
+          },
+          moved: moved,
+          before: before,
+        );
+    expect(changed(false, null, moved: false), isTrue);
+    // From one field to the next the TV first repeats the old length and says the focus moved
+    expect(changed(true, 6, moved: true), isTrue);
+    expect(changed(true, 9, moved: true), isTrue);
+    expect(changed(true, null, moved: true, before: null), isTrue);
+    expect(changed(true, 5, moved: false), isFalse);
+    // The browser's address bar claims a move after a backspace
+    expect(changed(true, 5, moved: true), isFalse);
+    // The report of a letter sent before the delete can arrive during it
+    expect(changed(true, 7, moved: false), isFalse);
   });
 
   test('the mode is remembered and starts as Type and send', () async {

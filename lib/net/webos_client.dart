@@ -16,11 +16,12 @@ import '../core/wake_action.dart';
 import 'command_session.dart';
 import 'conn_report.dart';
 import 'keyboard.dart';
+import 'keyboard_logic.dart' show deleteOnTv, releaseIgnoresDeleteCount;
 import 'picture_modes.dart';
 import 'pointer_session.dart';
 import 'power_watch.dart';
 import 'resume_check.dart';
-import 'ssap_messages.dart' show isSsapPermissionError;
+import 'ssap_messages.dart' show isSsapMissingService, isSsapPermissionError;
 import 'typing_support.dart';
 import 'wol.dart' as wol;
 import 'ws_connect.dart';
@@ -977,16 +978,62 @@ class WebOsClient {
     }
   }
 
-  Future<TypeResult> deleteCharacters(int count) =>
-      _editKey('ssap://com.webos.service.ime/deleteCharacters', {'count': count});
+  Future<TypeResult> deleteCharacters(int count) async {
+    final oneByOne = count > 1 && await _ignoresDeleteCount();
+    // A run of single deletes stays on one connection, so that losing it ends
+    // the run.
+    final run = oneByOne ? _commandSession() : null;
+    final changes = _kbdFieldChanges;
+    return deleteOnTv(
+      count,
+      oneByOne: oneByOne,
+      fieldChanged: () => _kbdFieldChanges != changes,
+      send: (n) async {
+        const uri = 'ssap://com.webos.service.ime/deleteCharacters';
+        final payload = {'count': n};
+        return _editResult(run == null
+            ? await _execute(uri, payload: payload)
+            : _resultOf(await run.send(uri, payload: payload)));
+      },
+    );
+  }
 
-  Future<TypeResult> sendEnterKey() => _editKey('ssap://com.webos.service.ime/sendEnterKey', {});
+  /// Whether this TV takes one delete per call, asked once per connection. A
+  /// greeting without a webOS version falls back to the missing power service
+  /// of the 2014 sets. A wrong yes only makes a delete slower.
+  Future<bool> _ignoresDeleteCount() async {
+    if (tvIp.isEmpty) return false;
+    await _resumeGate.wait(_resumeGateMax);
+    final session = _commandSession();
+    final known = session.ignoresDeleteCount;
+    if (known != null) return known;
+    await session.awaitReady(timeout: const Duration(seconds: 10));
+    if (session.state != CmdState.ready) return false;
+    final release = await _readOsRelease(session.ip);
+    final bool answer;
+    if (release != null) {
+      answer = releaseIgnoresDeleteCount(release);
+    } else {
+      switch (await session.send(_powerStateUri, timeoutSecs: 3)) {
+        case CmdReplyOk():
+          answer = false;
+        case CmdReplyErr(:final message) when isSsapMissingService(message):
+          answer = true;
+        default:
+          return false;
+      }
+    }
+    return session.ignoresDeleteCount = answer;
+  }
+
+  Future<TypeResult> sendEnterKey() async =>
+      _editResult(await _execute('ssap://com.webos.service.ime/sendEnterKey'));
 
   bool _typedThroughNotification = false;
 
   // No notification route for these: nothing the TV reports would show that an Enter arrived
-  Future<TypeResult> _editKey(String uri, Map<String, dynamic> payload) async {
-    switch (await _execute(uri, payload: payload)) {
+  TypeResult _editResult(Result result) {
+    switch (result) {
       case Success():
         return const Typed();
       case NeedsPairing():
@@ -1026,12 +1073,14 @@ class WebOsClient {
 
   KeyboardFocus _kbdFocus = KeyboardFocus.unknown;
   int _kbdTextLength = -1;
+  int _kbdFieldChanges = 0;
 
   /// Length of the focused field's text as the TV last reported it, null when
   /// it reported none.
   int? get keyboardTextLength => _kbdTextLength >= 0 ? _kbdTextLength : null;
 
-  void _noteKeyboardPayload(Map<String, dynamic> payload) {
+  void _noteKeyboardPayload(Map<String, dynamic> payload, {required bool moved}) {
+    if (keyboardFieldChanged(payload, moved: moved, before: keyboardTextLength)) _kbdFieldChanges++;
     final focus = parseKeyboardFocus(payload);
     if (focus != KeyboardFocus.unknown) _kbdFocus = focus;
     final length = keyboardTextLengthOf(payload);
@@ -1072,6 +1121,8 @@ class WebOsClient {
               'ssap://com.webos.service.tv.systemproperty/getSystemInfo',
               {'keys': ['firmwareVersion', 'sdkVersion']}));
       if (version != null && session.ip == tvIp) await TypingSupport.noteVersion(prefs, version);
+      // Ahead of the first delete, which would otherwise wait for it
+      await _ignoresDeleteCount();
     } catch (_) {
       // A missing version only means the refusal mark ages out instead.
     }
@@ -1097,8 +1148,9 @@ class WebOsClient {
       final id = session != null && session.state == CmdState.ready && session.ip == tvIp
           ? session.subscribe('ssap://com.webos.service.ime/registerRemoteKeyboard', (payload) {
               if (payload == null) return;
-              _noteKeyboardPayload(payload);
-              listener(parseKeyboardFocus(payload), answered && keyboardFocusMoved(payload));
+              final moved = answered && keyboardFocusMoved(payload);
+              _noteKeyboardPayload(payload, moved: moved);
+              listener(parseKeyboardFocus(payload), moved);
               answered = true;
             })
           : null;

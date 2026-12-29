@@ -1,7 +1,7 @@
 import 'dart:math';
 
 import '../core/prefs.dart';
-import 'webos_client.dart' show TypeResult, Typed;
+import 'webos_client.dart' show TypeFailed, TypeResult, Typed;
 
 /// [send] writes on the phone first ("Type and send"), [direct] types each
 /// letter on the TV.
@@ -237,6 +237,28 @@ class EmptyBackspace {
     _countedFrom = source;
     return true;
   }
+}
+
+/// webOS 1.x deletes one character per deleteCharacters call, whatever count
+/// says.
+bool releaseIgnoresDeleteCount(String release) => release.split('.').first == '1';
+
+/// [count] deletes as one call, or with [oneByOne] as that many calls of one,
+/// each sent once the last was answered. [fieldChanged] is asked before each,
+/// so the rest never reaches another field.
+Future<TypeResult> deleteOnTv(
+  int count, {
+  required bool oneByOne,
+  required bool Function() fieldChanged,
+  required Future<TypeResult> Function(int count) send,
+}) async {
+  if (!oneByOne) return send(count);
+  for (var i = 0; i < count; i++) {
+    if (fieldChanged()) return const TypeFailed('Stopped deleting, the field on the TV changed');
+    final result = await send(1);
+    if (result is! Typed) return result;
+  }
+  return const Typed();
 }
 
 sealed class TypeOp {
