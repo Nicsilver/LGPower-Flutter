@@ -261,9 +261,10 @@ class RemoteController extends ChangeNotifier {
   // The full remote's buttons
   // ---------------------------------------------------------------------
 
-  // The same object while nothing changed, so each button keeps its key
+  // The same object while nothing changed, so each button keeps its key. With
+  // the switch off an edited remote waits and the default is shown
   void _loadButtons() {
-    final saved = ButtonStore.load(prefs, TvStore.activeId(prefs));
+    final saved = ButtonStore.shown(prefs, TvStore.activeId(prefs));
     if (saved != buttons) buttons = saved;
   }
 

@@ -94,11 +94,13 @@ class RemoteAction {
     this.icon,
     this.tap, {
     String? label,
+    String? short,
     String? description,
     this.fill,
     this.needs = const {},
     this.hold,
   }) : label = label ?? name,
+       short = short ?? label ?? name,
        description = description ?? name;
 
   final String id;
@@ -106,8 +108,11 @@ class RemoteAction {
   final ActionGroup group;
   final ActionIcon icon;
 
-  /// The word under the button.
+  /// The word under the button; empty where the button already says it all.
   final String label;
+
+  /// For a crowded row that has no room for [label].
+  final String short;
 
   /// What a screen reader says for it.
   final String description;
@@ -154,6 +159,7 @@ abstract final class ButtonActions {
       const SvgActionIcon('ic_power', tinted: false),
       (r) => r.powerIr(),
       label: 'IR Power',
+      short: 'IR',
       fill: _red,
       needs: const {Need.irBlaster},
     ),
@@ -163,6 +169,7 @@ abstract final class ButtonActions {
       ActionGroup.tv,
       const SvgActionIcon('ic_screen_off'),
       (r) => r.screenOff(),
+      short: 'Screen',
       needs: const {Need.tvSupport},
     ),
     RemoteAction(
@@ -191,14 +198,15 @@ abstract final class ButtonActions {
       (r) => r.press('BACK'),
       hold: LongPressHold('Exit', (r) => r.press('EXIT')),
     ),
-    _key('exit', 'Exit', ActionGroup.tv, const WordActionIcon('EXIT'), 'EXIT'),
+    _key('exit', 'Exit', ActionGroup.tv, const SvgActionIcon('ic_exit'), 'EXIT'),
     RemoteAction(
       'service_menu',
       'Service menu',
       ActionGroup.tv,
-      const WordActionIcon('SVC'),
+      const SvgActionIcon('ic_service'),
       (r) => r.openServiceMenu(),
       label: 'Service',
+      short: 'SVC',
       needs: const {Need.tvSupport},
     ),
     // Navigation
@@ -208,10 +216,25 @@ abstract final class ButtonActions {
     _arrow('right', 'Right', 'ic_arrow_right', 'RIGHT'),
     _key('ok', 'OK', ActionGroup.navigation, const WordActionIcon('OK'), 'ENTER'),
     // Watch
-    _key('guide', 'Guide', ActionGroup.watch, const WordActionIcon('GUIDE'), 'GUIDE'),
-    _key('info', 'Info', ActionGroup.watch, const WordActionIcon('INFO'), 'INFO'),
-    RemoteAction('live_tv', 'Live TV', ActionGroup.watch, const WordActionIcon('LIVE'), (r) => r.liveTv()),
-    _key('channel_list', 'Channel list', ActionGroup.watch, const WordActionIcon('LIST'), 'LIST', label: 'Channels'),
+    _key('guide', 'Guide', ActionGroup.watch, const SvgActionIcon('ic_guide'), 'GUIDE'),
+    _key('info', 'Info', ActionGroup.watch, const SvgActionIcon('ic_info'), 'INFO'),
+    RemoteAction(
+      'live_tv',
+      'Live TV',
+      ActionGroup.watch,
+      const SvgActionIcon('ic_live_tv'),
+      (r) => r.liveTv(),
+      short: 'Live',
+    ),
+    _key(
+      'channel_list',
+      'Channel list',
+      ActionGroup.watch,
+      const SvgActionIcon('ic_channel_list'),
+      'LIST',
+      label: 'Channels',
+      short: 'List',
+    ),
     RemoteAction(
       'channel_up',
       'Channel up',
@@ -228,9 +251,9 @@ abstract final class ButtonActions {
       (r) => r.channel(false),
       label: 'CH −',
     ),
-    _key('subtitles', 'Subtitles', ActionGroup.watch, const WordActionIcon('CC'), 'CC'),
+    _key('subtitles', 'Subtitles', ActionGroup.watch, const SvgActionIcon('ic_subtitles'), 'CC', short: 'Subs'),
     // Numbers
-    for (var i = 0; i < 10; i++) _key('digit_$i', '$i', ActionGroup.numbers, WordActionIcon('$i'), '$i'),
+    for (var i = 0; i < 10; i++) _key('digit_$i', '$i', ActionGroup.numbers, WordActionIcon('$i'), '$i', label: ''),
     _key('dash', 'Dash', ActionGroup.numbers, const WordActionIcon('–'), 'DASH'),
     // Playback
     RemoteAction(
@@ -239,6 +262,7 @@ abstract final class ButtonActions {
       ActionGroup.playback,
       const SvgActionIcon('ic_play_pause', size: 28),
       (r) => r.playPause(),
+      short: 'Play',
     ),
     RemoteAction('play', 'Play', ActionGroup.playback, const SvgActionIcon('ic_play'), (r) => r.playKey('PLAY')),
     RemoteAction('pause', 'Pause', ActionGroup.playback, const SvgActionIcon('ic_pause'), (r) => r.playKey('PAUSE')),
@@ -249,6 +273,7 @@ abstract final class ButtonActions {
       ActionGroup.playback,
       const SvgActionIcon('ic_fast_forward'),
       'FASTFORWARD',
+      short: 'Fwd',
       description: 'Fast forward',
     ),
     // Sound and picture
@@ -300,6 +325,7 @@ abstract final class ButtonActions {
       const SvgActionIcon('ic_brightness_up'),
       (r) => r.stepBrightness(true),
       label: 'Bright +',
+      short: 'Br +',
       needs: const {Need.tvSupport},
     ),
     RemoteAction(
@@ -309,6 +335,7 @@ abstract final class ButtonActions {
       const SvgActionIcon('ic_brightness_down'),
       (r) => r.stepBrightness(false),
       label: 'Bright −',
+      short: 'Br −',
       needs: const {Need.tvSupport},
     ),
     // Opens more
@@ -319,6 +346,7 @@ abstract final class ButtonActions {
       const SvgActionIcon('ic_touchpad', size: 28),
       // A plain tap does nothing: the button answers to the finger itself
       (r) {},
+      short: 'Pad',
       hold: const TouchpadHold(),
     ),
     RemoteAction(
@@ -327,6 +355,7 @@ abstract final class ButtonActions {
       ActionGroup.opens,
       const SvgActionIcon('ic_keyboard', size: 28),
       (r) => r.openKeyboard(),
+      short: 'Keys',
     ),
     RemoteAction('numpad', 'Numpad', ActionGroup.opens, const WordActionIcon('123'), (r) => r.openNumpad()),
     RemoteAction(
@@ -366,6 +395,7 @@ abstract final class ButtonActions {
     ActionGroup.apps,
     AppActionIcon(appId),
     (r) => r.launchApp(appId, title),
+    short: title.split(' ').first,
     needs: const {Need.app},
   );
 
@@ -386,6 +416,7 @@ abstract final class ButtonActions {
     ActionGroup.soundPicture,
     const SvgActionIcon('ic_sound', size: 28),
     (r) => r.setSoundMode(mode),
+    short: label,
     needs: const {Need.tvSupport},
   );
 
@@ -395,6 +426,7 @@ abstract final class ButtonActions {
     ActionGroup.soundPicture,
     const SvgActionIcon('ic_picture'),
     (r) => r.setPictureMode(mode),
+    short: label,
     needs: const {Need.tvSupport},
   );
 
@@ -439,8 +471,9 @@ abstract final class ButtonActions {
     ActionIcon icon,
     String key, {
     String? label,
+    String? short,
     String? description,
-  }) => RemoteAction(id, name, group, icon, (r) => r.press(key), label: label, description: description);
+  }) => RemoteAction(id, name, group, icon, (r) => r.press(key), label: label, short: short, description: description);
 
   static RemoteAction _arrow(String id, String name, String icon, String key) => RemoteAction(
     id,

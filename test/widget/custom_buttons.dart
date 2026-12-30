@@ -32,6 +32,7 @@ Future<(LayoutFakeClient, Prefs)> _remote(
 }) async {
   final (prefs, tvs) = await savedTvs(['LG TV']);
   ButtonStore.save(prefs, tvs.first.id, layout);
+  ButtonStore.setEditingOn(prefs, true);
   await before?.call(prefs, tvs.first);
   final client = LayoutFakeClient(prefs)..apps = apps;
   await pumpApp(tester, MainScreen(client: client, prefs: prefs), size: size, textScale: textScale);
@@ -286,6 +287,13 @@ void main() {
     final client = LayoutFakeClient(prefs);
     final controller = RemoteController(client: client, prefs: prefs);
     addTearDown(controller.dispose);
+    // An edited remote waits for the switch
+    await controller.onResume();
+    TvStore.switchTo(prefs, tvs.last.id);
+    await controller.onResume();
+    expect(controller.buttons, ButtonLayout.defaults);
+    ButtonStore.setEditingOn(prefs, true);
+    TvStore.switchTo(prefs, tvs.first.id);
     await controller.onResume();
     final buttons = controller.buttons;
     client.emit(const PresenceReported('Screen Off', null));

@@ -67,16 +67,13 @@ class ButtonLayout {
   static const maxRows = 2;
   static const dialSize = 6;
 
+  static const defaultTop = ['power', 'touchpad', 'keyboard', 'play_pause'];
+  static const defaultDial = ['home', 'mute', 'input', 'back', 'media', 'menu'];
+  static const defaultBottom = ['screen_off', 'picture', 'numpad', 'colors', 'sound'];
+
   /// The full remote as it has always been.
-  static ButtonLayout get defaults => ButtonLayout(
-    top: const [
-      ['power', 'touchpad', 'keyboard', 'play_pause'],
-    ],
-    dial: const ['home', 'mute', 'input', 'back', 'media', 'menu'],
-    bottom: const [
-      ['screen_off', 'picture', 'numpad', 'colors', 'sound'],
-    ],
-  );
+  static ButtonLayout get defaults =>
+      ButtonLayout(top: const [defaultTop], dial: defaultDial, bottom: const [defaultBottom]);
 
   final List<List<LayoutButton>> topRows;
   final List<LayoutButton> dialPlaces;
@@ -149,13 +146,45 @@ class ButtonLayout {
     return (moved, identical(moved, this) ? from : moved.positionOf(button.key)!);
   }
 
-  ButtonLayout _moved(LayoutButton button, ButtonPos from, ButtonPos to) {
+  /// [move] as it looks while the button is still in the air: the row it left
+  /// stays, even with nothing in it.
+  ButtonLayout preview(ButtonPos from, ButtonPos to) {
+    final button = _buttonAt(from);
+    return button == null ? this : _moved(button, from, to, keepRows: true);
+  }
+
+  /// This layout made of [other]'s buttons where the ids match, preferably the
+  /// one in the same place, so whatever follows a button follows it here too.
+  ButtonLayout keeping(ButtonLayout other) {
+    final free = {for (final (pos, b) in other.buttons) pos: b};
+    final taken = <ButtonPos, LayoutButton>{};
+    for (final (pos, b) in buttons) {
+      if (free[pos]?.id == b.id) taken[pos] = free.remove(pos)!;
+    }
+    LayoutButton pick(ButtonPos pos, LayoutButton b) {
+      final same = taken[pos];
+      if (same != null) return same;
+      final match = free.entries.where((e) => e.value.id == b.id).firstOrNull;
+      return match == null ? b : free.remove(match.key)!;
+    }
+
+    List<List<LayoutButton>> rows(Zone zone, List<List<LayoutButton>> mine) => [
+      for (final (r, row) in mine.indexed) [for (final (i, b) in row.indexed) pick(ButtonPos(zone, r, i), b)],
+    ];
+    return ButtonLayout._(
+      rows(Zone.top, topRows),
+      [for (final (i, b) in dialPlaces.indexed) pick(ButtonPos.dial(i), b)],
+      rows(Zone.bottom, bottomRows),
+      {...other.names, ...names},
+    );
+  }
+
+  ButtonLayout _moved(LayoutButton button, ButtonPos from, ButtonPos to, {bool keepRows = false}) {
+    ButtonLayout tidy(ButtonLayout layout) => keepRows ? layout : layout._dropIfEmpty(from.zone, from.row);
     if (to.zone == Zone.dial) {
       if (to.row != 0 || to.index < 0 || to.index >= dialPlaces.length) return this;
       if (_buttonAt(to) != null) return swap(from, to);
-      final gone = from.zone == Zone.dial
-          ? _set(from, LayoutButton(''))
-          : _delete(from)._dropIfEmpty(from.zone, from.row);
+      final gone = from.zone == Zone.dial ? _set(from, LayoutButton('')) : tidy(_delete(from));
       return gone._set(to, button);
     }
     final sameRow = from.zone == to.zone && from.row == to.row;
@@ -169,7 +198,7 @@ class ButtonLayout {
     }
     var moved = _delete(from)._insert(to.zone, to.row, to.index, button);
     if (moved == null) return this;
-    if (!sameRow) moved = moved._dropIfEmpty(from.zone, from.row);
+    if (!sameRow) moved = tidy(moved);
     // Back where it was, or alone in a row that only got another number
     return moved._sameButtons(this) ? this : moved;
   }

@@ -24,6 +24,10 @@ class ButtonStore {
     prefs.setBool(_editing, on);
   }
 
+  /// What the remote draws: an edited layout only while editing is switched on.
+  static ButtonLayout shown(Prefs prefs, String? tvId) =>
+      editingOn(prefs) ? load(prefs, tvId) : ButtonLayout.defaults;
+
   static ButtonLayout load(Prefs prefs, String? tvId) =>
       decode(tvId == null ? null : prefs.getString('${_layout}_$tvId'));
 
