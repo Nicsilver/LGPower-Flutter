@@ -299,6 +299,12 @@ void main() {
     expect(controller.buttons.bottom.first.first, 'guide');
     expect((controller.currentVolume, controller.currentMuted, controller.currentScreenOff), (null, false, false));
     expect(controller.status, TvStatus.checking);
+
+    // What the editor saves through
+    controller.changeButtons(controller.buttons.replace(const ButtonPos.bottom(0), 'info'));
+    expect(controller.buttons.bottom.first.first, 'info');
+    expect(ButtonStore.load(prefs, tvs.last.id), controller.buttons);
+    expect(ButtonStore.load(prefs, tvs.first.id), ButtonLayout.defaults);
     controller.onPause();
   });
 }
