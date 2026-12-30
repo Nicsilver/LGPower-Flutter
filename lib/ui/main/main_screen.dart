@@ -730,11 +730,13 @@ class _MainScreenState extends State<MainScreen>
     final scaler = MediaQuery.textScalerOf(context);
     final bold = MediaQuery.boldTextOf(context) ? const TextStyle(fontWeight: FontWeight.bold) : null;
     final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
     Size text(String value, TextStyle style, double maxWidth, int? maxLines) {
       final painter = TextPainter(
         text: TextSpan(text: value, style: base.merge(style).merge(bold)),
         textDirection: direction,
         textScaler: scaler,
+        locale: locale,
         maxLines: maxLines,
         ellipsis: maxLines == null ? null : '\u2026',
       )..layout(maxWidth: maxWidth);
@@ -743,11 +745,13 @@ class _MainScreenState extends State<MainScreen>
       return size;
     }
 
-    double line(double sp) =>
-        text('8', TextStyle(fontSize: sp, fontWeight: FontWeight.bold), double.infinity, 1).height;
+    // With the very text that is drawn: a line's height is rounded from its
+    // font's metrics, and an empty one can come out a pixel off one with a digit
+    double line(String value, double sp, [double maxWidth = double.infinity]) =>
+        text(value, TextStyle(fontSize: sp, fontWeight: FontWeight.bold), maxWidth, 1).height;
 
     // Asked again for every name on every build and every change of target
-    final textStyle = (base, scaler, bold == null, direction);
+    final textStyle = (base, scaler, bold == null, direction, locale);
     if (textStyle != _measuredFor || _measured.length > 1000) _measured.clear();
     _measuredFor = textStyle;
     _measure = (value, sp, maxWidth, maxLines) => _measured.putIfAbsent(
@@ -768,9 +772,9 @@ class _MainScreenState extends State<MainScreen>
       pillMirror: dims.pillMirror,
       dialTopGap: dims.dpadTopGap,
       dialBottomGap: dims.dpadBottomGap,
-      titleHeight: math.max(line(20), 18) + 8,
+      titleHeight: math.max(line(_controller.tvName, 20, _titleWidth), 18) + 8,
       shortcutsHeight: rows == 0 ? 0 : rows * 52.0 + (rows - 1) * 8,
-      pillLabelHeight: line(15),
+      pillLabelHeight: math.max(line(_volumeLabel, 15), line(_rightPillLabel, 15)),
     );
     if (before != null && before != _spec && _board != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _board?.resized() : null);
@@ -1455,6 +1459,8 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
+  static const _titleWidth = 240.0;
+
   /// The title is the active TV's name and opens the saved-TV picker. The
   /// pressed state hugs the text as a rounded pill.
   Widget _title(ThemeConfig theme) {
@@ -1477,7 +1483,7 @@ class _MainScreenState extends State<MainScreen>
                 children: [
                   Flexible(
                     child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxWidth: 240),
+                      constraints: const BoxConstraints(maxWidth: _titleWidth),
                       child: Text(
                         _controller.tvName,
                         maxLines: 1,
@@ -1534,6 +1540,11 @@ class _MainScreenState extends State<MainScreen>
     }
   }
 
+  String get _volumeLabel => _controller.currentVolume?.toString() ?? '';
+
+  String get _rightPillLabel =>
+      _controller.rightPill == RightPill.channel ? '' : _controller.currentBrightness?.toString() ?? '';
+
   Widget _pillsAndDpadRow(ThemeConfig theme, MainDims dims) {
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
@@ -1543,7 +1554,7 @@ class _MainScreenState extends State<MainScreen>
           pillKey: _volumePillKey,
           width: dims.pillWidth,
           height: dims.dpadSize,
-          label: _controller.currentVolume?.toString() ?? '',
+          label: _volumeLabel,
           level: _controller.currentVolume,
           fillColor: _controller.currentMuted
               ? const Color(0x66888888)
@@ -1568,7 +1579,7 @@ class _MainScreenState extends State<MainScreen>
             ? LevelPill(
                 width: dims.pillWidth,
                 height: dims.dpadSize,
-                label: '',
+                label: _rightPillLabel,
                 level: null,
                 fillColor: null,
                 topIcon: 'ic_channel_up',
@@ -1582,7 +1593,7 @@ class _MainScreenState extends State<MainScreen>
             : LevelPill(
                 width: dims.pillWidth,
                 height: dims.dpadSize,
-                label: _controller.currentBrightness?.toString() ?? '',
+                label: _rightPillLabel,
                 level: _controller.currentBrightness,
                 fillColor: const Color(0x44FFB74D),
                 topIcon: 'ic_brightness_up',

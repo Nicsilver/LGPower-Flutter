@@ -416,9 +416,9 @@ Board _build(
 
   final dialTop = y;
   final inner = width - 2 * margin;
-  var x = margin +
-      (inner - 2 * spec.pillMirror - above.fold(0.0, (w, c) => w + c.width) - 2 * spec.dialTopGap) / 2 +
-      spec.pillMirror;
+  // A row too wide for the screen starts at the margin and runs over on the right
+  double dialLeft(double taken) => margin + math.max(0.0, inner - 2 * spec.pillMirror - taken) / 2 + spec.pillMirror;
+  var x = dialLeft(above.fold(0.0, (w, c) => w + c.width) + 2 * spec.dialTopGap);
   for (final c in above) {
     // The rows above and below the circle are drawn 8 closer to it than they are
     // laid out
@@ -427,7 +427,7 @@ Board _build(
   }
   final belowTop = dialTop + aboveHeight + ringHeight;
   final middle = spec.dialBottomGap;
-  x = margin + (inner - 2 * spec.pillMirror - below[0].width - middle - below[2].width) / 2 + spec.pillMirror;
+  x = dialLeft(below[0].width + middle + below[2].width);
   place(below[0], x, belowTop + (belowHeight - below[0].height) / 2 - 8);
   x += below[0].width;
   place(below[1], x + (middle - below[1].width) / 2, belowTop + (belowHeight - below[1].height) / 2 - 8);

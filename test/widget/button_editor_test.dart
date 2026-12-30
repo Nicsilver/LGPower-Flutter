@@ -40,6 +40,7 @@ Future<(LayoutFakeClient, Prefs, String)> _remote(
   ButtonLayout? layout,
   Size size = const Size(402, 874),
   double textScale = 1,
+  String? fontFamily,
   bool switchOn = true,
   List<TvApp>? shortcuts,
   EdgeInsets padding = EdgeInsets.zero,
@@ -51,7 +52,8 @@ Future<(LayoutFakeClient, Prefs, String)> _remote(
   await before?.call(prefs);
   final client = LayoutFakeClient(prefs);
   if (shortcuts != null) await client.saveShortcuts(shortcuts);
-  await pumpApp(tester, MainScreen(client: client, prefs: prefs), size: size, textScale: textScale, padding: padding);
+  await pumpApp(tester, MainScreen(client: client, prefs: prefs),
+      size: size, textScale: textScale, fontFamily: fontFamily, padding: padding);
   await settle(tester);
   client.emit(const PresenceReported('Active', null));
   await settle(tester);
@@ -221,6 +223,66 @@ final _twoRows = _layout(
   ],
 );
 
+const _sanFrancisco = 'San Francisco lines';
+
+/// Roboto with the line metrics of the iPhone's own font, which may not be
+/// shipped: its lines round to other heights.
+ByteData _withIphoneLines(Uint8List font) {
+  final data = ByteData.sublistView(font);
+  for (var i = 0; i < data.getUint16(4); i++) {
+    final record = 12 + 16 * i;
+    final table = data.getUint32(record + 8);
+    switch (String.fromCharCodes(font, record, record + 4)) {
+      case 'hhea':
+        data
+          ..setInt16(table + 4, 1950)
+          ..setInt16(table + 6, -494)
+          ..setInt16(table + 8, 0);
+      case 'OS/2':
+        data
+          ..setInt16(table + 68, 1950)
+          ..setInt16(table + 70, -494)
+          ..setInt16(table + 72, 0)
+          ..setUint16(table + 74, 1950)
+          ..setUint16(table + 76, 494);
+    }
+  }
+  return data;
+}
+
+/// The editor opens with every disc and name where the remote on screen has it.
+Future<void> _expectNothingMoves(WidgetTester tester, String reason) async {
+  final discs = _discs(tester);
+  final texts = [
+    for (final e in find.byType(Text).evaluate())
+      ((e.widget as Text).data, (e.renderObject! as RenderBox).localToGlobal(Offset.zero)),
+  ];
+  await _openEditor(tester);
+  final board = _board(tester).real;
+  final origin = _onScreen(tester, Offset.zero);
+  final spots = board.spots.where((s) => s.button.id.isNotEmpty).toList();
+  // The editor may have scrolled nothing: it opens where the remote was
+  expect(discs.length, spots.length, reason: reason);
+  for (final spot in spots) {
+    final center = spot.center + origin;
+    final disc = discs.reduce(
+      (a, b) => (a.center - center).distance <= (b.center - center).distance ? a : b,
+    );
+    expect((disc.center - center).distance, lessThanOrEqualTo(0.5), reason: '$reason: ${spot.button.id} ${spot.pos}');
+    expect(disc.width, closeTo(spot.disc, 0.5), reason: '$reason: ${spot.button.id} width');
+    expect(disc.height, closeTo(spot.disc, 0.5), reason: '$reason: ${spot.button.id} height');
+    final name = spot.name;
+    if (name == null || name.text.trim().isEmpty) continue;
+    final corner = Offset(center.dx - spot.nameBox.width / 2, spot.nameTop + origin.dy);
+    expect(
+      texts.any((t) => t.$1 == name.text && (t.$2 - corner).distance <= 0.5),
+      isTrue,
+      reason: '$reason: the name of ${spot.button.id} at $corner, have '
+          '${texts.where((t) => t.$1 == name.text).map((t) => t.$2).toList()}',
+    );
+  }
+}
+
 void main() {
   setUpAll(() async {
     // The test font is far wider than a phone's, so fit is judged with Roboto
@@ -235,6 +297,11 @@ void main() {
       loader.addFont(Future.value(ByteData.sublistView(fonts['roboto-$weight.ttf']!.readAsBytesSync())));
     }
     await loader.load();
+    final sanFrancisco = FontLoader(_sanFrancisco);
+    for (final weight in ['regular', 'bold']) {
+      sanFrancisco.addFont(Future.value(_withIphoneLines(fonts['roboto-$weight.ttf']!.readAsBytesSync())));
+    }
+    await sanFrancisco.load();
   });
 
   setUp(mockPlatform);
@@ -253,39 +320,29 @@ void main() {
       testWidgets('${size.width.toInt()}x${size.height.toInt()} at text scale $scale', (tester) async {
         for (final layout in [ButtonLayout.defaults, _custom, _twoRows]) {
           await _remote(tester, layout: layout, size: size, textScale: scale, shortcuts: shortcuts);
-          final discs = _discs(tester);
-          final texts = [
-            for (final e in find.byType(Text).evaluate())
-              ((e.widget as Text).data, (e.renderObject! as RenderBox).localToGlobal(Offset.zero)),
-          ];
-          await _openEditor(tester);
-          final board = _board(tester).real;
-          final origin = _onScreen(tester, Offset.zero);
-          final spots = board.spots.where((s) => s.button.id.isNotEmpty).toList();
-          // The editor may have scrolled nothing: it opens where the remote was
-          expect(discs.length, spots.length, reason: '$layout');
-          for (final spot in spots) {
-            final center = spot.center + origin;
-            final disc = discs.reduce(
-              (a, b) => (a.center - center).distance <= (b.center - center).distance ? a : b,
-            );
-            expect((disc.center - center).distance, lessThanOrEqualTo(0.5), reason: '${spot.button.id} ${spot.pos}');
-            expect(disc.width, closeTo(spot.disc, 0.5), reason: '${spot.button.id} width');
-            expect(disc.height, closeTo(spot.disc, 0.5), reason: '${spot.button.id} height');
-            final name = spot.name;
-            if (name == null || name.text.trim().isEmpty) continue;
-            final corner = Offset(center.dx - spot.nameBox.width / 2, spot.nameTop + origin.dy);
-            expect(
-              texts.any((t) => t.$1 == name.text && (t.$2 - corner).distance <= 0.5),
-              isTrue,
-              reason: 'the name of ${spot.button.id} at $corner, have '
-                  '${texts.where((t) => t.$1 == name.text).map((t) => t.$2).toList()}',
-            );
-          }
+          await _expectNothingMoves(tester, '$layout');
           await unmount(tester);
           LayoutStore.fullForNow = null;
         }
       });
+    }
+
+    for (final font in ['Roboto', _sanFrancisco]) {
+      for (final scale in [1.0, 1.1, 1.15, 1.3, 1.5, 1.85]) {
+        testWidgets('$font at text scale $scale', (tester) async {
+          for (final (name, layout) in [('default', ButtonLayout.defaults), ('custom', _custom), ('two rows', _twoRows)]) {
+            final (client, _, _) = await _remote(tester, layout: layout, textScale: scale, fontFamily: font);
+            // The level over the pill is an empty line until the TV has told it
+            if (layout == _custom) {
+              client.volumeListeners.last(const VolumeState(25, false));
+              await settle(tester);
+              expect(find.text('25'), findsOneWidget);
+            }
+            await _expectNothingMoves(tester, name);
+            await unmount(tester);
+          }
+        });
+      }
     }
 
     test('no name is ever cut off', () {

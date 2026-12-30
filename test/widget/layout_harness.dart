@@ -148,6 +148,7 @@ Future<void> pumpApp(
   Size size = const Size(412, 915),
   EdgeInsets padding = EdgeInsets.zero,
   double textScale = 1,
+  String? fontFamily,
 }) async {
   tester.platformDispatcher.textScaleFactorTestValue = textScale;
   addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -159,7 +160,12 @@ Future<void> pumpApp(
   // Theme loading and the SVG icons need the real event loop
   await tester.runAsync(() async {
     final theme = AppThemeController(await ThemeManager.loadTheme('dark'));
-    await tester.pumpWidget(AppTheme(controller: theme, child: MaterialApp(home: home)));
+    await tester.pumpWidget(
+      AppTheme(
+        controller: theme,
+        child: MaterialApp(theme: fontFamily == null ? null : ThemeData(fontFamily: fontFamily), home: home),
+      ),
+    );
   });
   await tester.pump();
   await tester.pump(const Duration(milliseconds: 100));
