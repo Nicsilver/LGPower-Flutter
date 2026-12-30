@@ -38,6 +38,7 @@ class ReleaseNotes {
   static const List<Release> all = [
     Release(70, '1.46.0', '2026-12-30', [
       'New: make the remote your own. Swap, add, remove and drag buttons, also numbers and TV apps, and every TV can have its own. Turn on Edit buttons under Settings > Advanced > Experimental features. Hold a button to start',
+      'Lock buttons in Settings keeps your buttons as you set them',
       'Remote layouts are now for everyone, under Settings > Appearance',
     ]),
     Release(68, '1.45.2', '2026-12-30', [

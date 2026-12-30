@@ -13,6 +13,7 @@ class ButtonStore {
 
   static const _layout = 'button_layout';
   static const _editing = 'edit_buttons';
+  static const _locked = 'lock_buttons';
 
   /// Saved as `<key>_<tv id>`, the way shortcuts are; [TvStore.remove] drops
   /// them with the TV.
@@ -23,6 +24,16 @@ class ButtonStore {
   static void setEditingOn(Prefs prefs, bool on) {
     prefs.setBool(_editing, on);
   }
+
+  static bool locked(Prefs prefs) => prefs.getBool(_locked) ?? false;
+
+  static void setLocked(Prefs prefs, bool on) {
+    prefs.setBool(_locked, on);
+  }
+
+  /// Whether the remote itself leads to the editor; the row in Settings does
+  /// even while locked.
+  static bool remoteEdits(Prefs prefs) => editingOn(prefs) && !locked(prefs);
 
   /// What the remote draws: an edited layout only while editing is switched on.
   static ButtonLayout shown(Prefs prefs, String? tvId) =>

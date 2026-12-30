@@ -100,4 +100,24 @@ void main() {
     ButtonStore.setEditingOn(prefs, true);
     expect(ButtonStore.editingOn(prefs), isTrue);
   });
+
+  test('locked, the remote does not lead to the editor and the layout stays', () async {
+    final a = tv('Living room', '10.0.0.1');
+    final mine = base.replace(const ButtonPos.top(2), 'guide');
+    ButtonStore.setEditingOn(prefs, true);
+    ButtonStore.save(prefs, a.id, mine);
+    expect(ButtonStore.locked(prefs), isFalse);
+    expect(ButtonStore.remoteEdits(prefs), isTrue);
+    ButtonStore.setLocked(prefs, true);
+    expect(ButtonStore.remoteEdits(prefs), isFalse);
+    expect(ButtonStore.shown(prefs, a.id), mine);
+    // Kept while Edit buttons is off, and after the app is closed
+    ButtonStore.setEditingOn(prefs, false);
+    expect(ButtonStore.remoteEdits(prefs), isFalse);
+    ButtonStore.setEditingOn(prefs, true);
+    expect(ButtonStore.locked(await Prefs.load()), isTrue);
+    expect(ButtonStore.remoteEdits(prefs), isFalse);
+    ButtonStore.setLocked(prefs, false);
+    expect(ButtonStore.remoteEdits(prefs), isTrue);
+  });
 }

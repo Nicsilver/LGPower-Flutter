@@ -191,7 +191,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openLayouts(String tvId) async {
-    final edit = tvId == TvStore.activeId(widget.client.prefs) && ButtonStore.editingOn(widget.client.prefs);
+    final edit = tvId == TvStore.activeId(widget.client.prefs) && ButtonStore.remoteEdits(widget.client.prefs);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => TvLayoutScreen(
@@ -768,6 +768,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
     bool value,
     ValueChanged<bool> onChanged, {
     String? subtitle,
+    // The 48 high switch would otherwise make the row taller than a chevron
+    // row with the same two lines
+    bool matchNavRow = false,
   }) {
     return MergeSemantics(
       child: Semantics(
@@ -776,26 +779,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onTap: () => onChanged(!value),
           child: Container(
             constraints: const BoxConstraints(minHeight: 52),
-            padding: EdgeInsets.symmetric(horizontal: 16, vertical: subtitle == null ? 0 : 8),
+            padding: EdgeInsets.symmetric(horizontal: 16, vertical: subtitle == null || matchNavRow ? 0 : 8),
             child: Row(
               children: [
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        label,
-                        style: TextStyle(fontSize: 15, color: theme.primaryText),
-                      ),
-                      if (subtitle != null)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 2),
-                          child: Text(
-                            subtitle,
-                            style: TextStyle(fontSize: 12, color: theme.secondaryText),
-                          ),
+                  child: Padding(
+                    padding: EdgeInsets.symmetric(vertical: matchNavRow ? 8 : 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          label,
+                          style: TextStyle(fontSize: 15, color: theme.primaryText),
                         ),
-                    ],
+                        if (subtitle != null)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              subtitle,
+                              style: TextStyle(fontSize: 12, color: theme.secondaryText),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 AppSwitch(value: value),
@@ -916,6 +922,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
             subtitle: 'Swap buttons, change rows, reset',
             onTap: widget.onEditRemote!,
             correctedChevron: false,
+          ),
+          const RowDivider(),
+          _switchRow(
+            theme,
+            'Lock buttons',
+            ButtonStore.locked(widget.client.prefs),
+            (v) => setState(() => ButtonStore.setLocked(widget.client.prefs, v)),
+            subtitle: "Holding a button won't open the editor",
+            matchNavRow: true,
           ),
           const RowDivider(),
         ],

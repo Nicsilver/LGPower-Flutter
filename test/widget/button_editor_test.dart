@@ -1306,6 +1306,102 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('locked, a hold sends what it does with the switch off', (tester) async {
+    Future<List<Object>> held({required bool switchOn, bool locked = false}) async {
+      final (client, prefs, _) = await _remote(
+        tester,
+        layout: ButtonLayout.defaults,
+        switchOn: switchOn,
+        before: (prefs) async => ButtonStore.setLocked(prefs, locked),
+      );
+      for (final label in ['Mute', 'Screen Off', 'Back', 'Power']) {
+        await tester.longPress(_control(label));
+        await _run(tester, 300);
+        expect(_editorIsOpen, isFalse, reason: label);
+      }
+      final sent = _sent(client);
+      await unmount(tester);
+      return sent;
+    }
+
+    final off = await held(switchOn: false);
+    expect(off, isNotEmpty);
+    expect(await held(switchOn: true, locked: true), off);
+  });
+
+  testWidgets('Lock buttons in Settings closes the ways in from the remote, at once', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _remote(tester, layout: _custom);
+    Future<void> settings() async {
+      await tester.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'App Settings'));
+      await settle(tester);
+    }
+
+    Future<void> back() async {
+      await tester.binding.handlePopRoute();
+      await settle(tester);
+    }
+
+    for (final locked in [true, false]) {
+      await settings();
+      await tester.ensureVisible(find.text('Lock buttons'));
+      await tester.pump();
+      await tester.tap(find.text('Lock buttons'));
+      await settle(tester);
+      expect(find.text("Holding a button won't open the editor"), findsOneWidget);
+      double height(String row) =>
+          tester.getSize(find.ancestor(of: find.text(row), matching: find.byType(InkWell)).first).height;
+      expect(height('Lock buttons'), height('Edit remote'));
+      // The row right above it stays, locked or not
+      expect(
+        tester.getTopLeft(find.text('Lock buttons')).dy,
+        greaterThan(tester.getTopLeft(find.text('Edit remote')).dy),
+      );
+      await tester.ensureVisible(find.text('Remote layouts'));
+      await tester.tap(find.text('Remote layouts'));
+      await settle(tester);
+      expect(find.byTooltip('Edit remote'), locked ? findsNothing : findsOneWidget);
+      await back();
+      await back();
+
+      final node = tester.getSemantics(_control('Screen Off'));
+      expect(node.hintOverrides?.onLongPressHint, locked ? null : 'Edit remote');
+      expect([
+        for (final id in node.getSemanticsData().customSemanticsActionIds ?? <int>[])
+          CustomSemanticsAction.getAction(id)!.label,
+      ], locked ? isNot(contains('Edit remote')) : contains('Edit remote'));
+      await tester.tap(find.text('LG TV'));
+      await settle(tester);
+      expect(find.text('Edit remote'), locked ? findsNothing : findsOneWidget);
+      await back();
+      final gesture = await tester.startGesture(tester.getCenter(_control('Screen Off')));
+      await tester.pump(const Duration(milliseconds: 200));
+      await tester.pump();
+      // Nothing is built ahead of a hold that cannot come
+      expect(find.byType(BoardSurface), locked ? findsNothing : findsOneWidget);
+      await _run(tester, 500);
+      expect(_editorIsOpen, !locked);
+      await gesture.up();
+      await _run(tester);
+      if (!locked) await _done(tester);
+    }
+    await unmount(tester);
+    semantics.dispose();
+  });
+
+  testWidgets('locked, the row in Settings still opens the editor', (tester) async {
+    await _remote(tester, before: (prefs) async => ButtonStore.setLocked(prefs, true));
+    await tester.tap(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'App Settings'));
+    await settle(tester);
+    await tester.ensureVisible(find.text('Edit remote'));
+    await tester.tap(find.text('Edit remote'));
+    await tester.pump();
+    await _run(tester, 1500);
+    expect(_board(tester).editing, isTrue);
+    await _done(tester);
+    await unmount(tester);
+  });
+
   testWidgets('from Settings and the layout chooser the plain remote comes to rest first', (tester) async {
     await _remote(tester, before: (prefs) async {
       LayoutStore.choose(prefs, TvStore.activeId(prefs)!, RemoteLayout.values[1]);

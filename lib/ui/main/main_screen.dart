@@ -502,6 +502,8 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     _controller.releaseHeal();
+    // The button switches are read while building, and nothing else may rebuild
+    setState(() {});
     if (_controller.prefs.tourPending) setState(() => _tourHoldsFull = true);
     if (_controller.client.tvIp.isEmpty) {
       Navigator.of(context).pushReplacement(
@@ -584,6 +586,9 @@ class _MainScreenState extends State<MainScreen>
 
   bool get _canEdit => _ready && widget.pictureOf == null && ButtonStore.editingOn(_controller.prefs);
 
+  // The remote's own ways in, which Lock buttons closes
+  bool get _canEditFromRemote => _canEdit && ButtonStore.remoteEdits(_controller.prefs);
+
   // Editing happens on the full remote, which a TV may not be on. It stays up
   // afterwards, so nothing swaps in view
   void _showFullRemote() {
@@ -654,7 +659,7 @@ class _MainScreenState extends State<MainScreen>
 
   void _maybeHeld(bool maybe) {
     if (!maybe) return _forgetAhead();
-    if (!_canEdit || _board != null || _ahead != null || _spec == null || _tourRunning) return;
+    if (!_canEditFromRemote || _board != null || _ahead != null || _spec == null || _tourRunning) return;
     if (_slideRow != _SlideRow.none || _dpadSwapped) return;
     _aheadTv = TvStore.activeId(_controller.prefs);
     setState(() {
@@ -685,7 +690,7 @@ class _MainScreenState extends State<MainScreen>
 
   /// A button held on the remote: the editor arrives with it already picked up.
   void _editByHold(ButtonPos pos, LayoutButton button, HeldPress? held) {
-    if (!_canEdit || _board != null || _tourRunning) return;
+    if (!_canEditFromRemote || _board != null || _tourRunning) return;
     Haptics.heavy();
     // A colour or media row, and the arrows over a pad, go in the same frame
     if (_slideRow != _SlideRow.none || _dpadSwapped) _showFullRemote();
@@ -1100,7 +1105,7 @@ class _MainScreenState extends State<MainScreen>
       footer: layout == RemoteLayout.full
           ? null
           : (_viewId, LayoutStore.fullForNow == activeId ? 'Back to ${layout.label}' : 'Show full remote'),
-      extra: _canEdit ? (_editId, 'Edit remote') : null,
+      extra: _canEditFromRemote ? (_editId, 'Edit remote') : null,
       rows: [
         for (final tv in tvs) (tv.id, tv.name, tv.id == activeId),
         (_addTvId, 'Add another TV…', false),
@@ -1385,7 +1390,7 @@ class _MainScreenState extends State<MainScreen>
       // The default is drawn as it always was, without any of this
       plan: layout.sameIds(ButtonLayout.defaults) ? null : _places(layout),
       covered: _boardUp,
-      onEdit: _canEdit ? _editByHold : null,
+      onEdit: _canEditFromRemote ? _editByHold : null,
       onMaybeEdit: _maybeHeld,
       live: () => _board == null,
       riseOnHold: !_reduceMotion,
