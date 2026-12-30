@@ -55,6 +55,9 @@ class BoardCell {
   /// What was here before a swap, while the two cross over.
   ResolvedAction? before;
 
+  /// The name to take on in a swap, and when.
+  (double, Spot)? rename;
+
   /// The disc size the icon was built for.
   double iconSize;
 

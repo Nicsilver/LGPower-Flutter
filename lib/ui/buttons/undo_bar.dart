@@ -7,12 +7,12 @@ import '../../core/haptics.dart';
 import '../../theme/theme_manager.dart';
 import 'board_motion.dart';
 
-/// A message about a change, with its way back.
+/// A message, with a way back when it is about a change.
 class UndoNote {
-  const UndoNote(this.text, this.undo);
+  const UndoNote(this.text, [this.undo]);
 
   final String text;
-  final VoidCallback undo;
+  final VoidCallback? undo;
 }
 
 /// The strip under the bottom row. It goes after six seconds, on Undo, or when
@@ -137,19 +137,30 @@ class _UndoBarState extends State<UndoBar> with TickerProviderStateMixin {
                           ),
                         ),
                       ),
-                      TextButton(
-                        onPressed: () {
-                          Haptics.light();
-                          widget.note.value = null;
-                          note.undo();
-                        },
-                        style: TextButton.styleFrom(
-                          foregroundColor: theme.primaryText,
-                          minimumSize: const Size(64, 44),
-                          // The strip has 48 to lie in, under the last row's names
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      // Its place is kept, so that it fades with the words
+                      IgnorePointer(
+                        ignoring: note.undo == null,
+                        child: ExcludeSemantics(
+                          excluding: note.undo == null,
+                          child: AnimatedOpacity(
+                            opacity: note.undo == null ? 0 : 1,
+                            duration: const Duration(milliseconds: 120),
+                            child: TextButton(
+                              onPressed: () {
+                                Haptics.light();
+                                widget.note.value = null;
+                                note.undo?.call();
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: theme.primaryText,
+                                minimumSize: const Size(64, 44),
+                                // The strip has 48 to lie in, under the last row's names
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text('Undo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+                            ),
+                          ),
                         ),
-                        child: const Text('Undo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 4),
                     ],

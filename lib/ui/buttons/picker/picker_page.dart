@@ -70,6 +70,9 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   late var _entries = widget.model.entriesOf(_data);
   String _query = '';
 
+  /// The last thing searched for, which is what fades out when it is cleared.
+  String _found = '';
+
   // A keystroke, or the page moving from where it was built ahead, rebuilds the
   // page; a section that would come out the same is handed back as it was
   final _built = <PickerGroup, (Object, Widget)>{};
@@ -95,7 +98,7 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
     _scroll.addListener(_spy);
     _fade.addStatusListener((status) {
       // The results leave the tree once they have faded out
-      if (status == AnimationStatus.dismissed && mounted) setState(() {});
+      if (status == AnimationStatus.dismissed && mounted) setState(() => _nothing = false);
     });
   }
 
@@ -147,6 +150,8 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
     setState(() {
       _data = data;
       _entries = widget.model.entriesOf(data);
+      // The app just looked for may be among them
+      _checkNothing();
     });
   }
 
@@ -245,7 +250,10 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   void _onQuery(String raw) {
     final was = _searching;
     widget.model.typed.value = raw.isNotEmpty;
-    setState(() => _query = raw);
+    setState(() {
+      _query = raw;
+      if (_searching) _found = raw;
+    });
     if (_results.hasClients) _results.jumpTo(0);
     // The sections stay laid out underneath, at the place they were left
     if (was != _searching) {
@@ -253,13 +261,18 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
           ? _fade.animateTo(1, curve: Curves.decelerate)
           : _fade.animateBack(0, curve: Curves.decelerate);
     }
-    if (_searching && searchButtons(_entries, raw).isEmpty) {
+    _checkNothing();
+  }
+
+  void _checkNothing() {
+    if (_searching && searchButtons(_entries, _query).isEmpty) {
       if (!_nothing && !(_wait?.isActive ?? false)) {
         _wait = Timer(const Duration(milliseconds: 150), () => setState(() => _nothing = true));
       }
     } else {
       _wait?.cancel();
-      _nothing = false;
+      // A cleared search takes its message along as it fades
+      if (_searching) _nothing = false;
     }
   }
 
@@ -420,7 +433,11 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
             ignoring: !_searching,
             child: FadeTransition(opacity: _fade, child: _resultList(colors, text)),
           ),
-        if (_nothing && _searching) _nothingCalled(colors, text),
+        if (_nothing && showResults)
+          IgnorePointer(
+            ignoring: !_searching,
+            child: FadeTransition(opacity: _fade, child: _nothingCalled(colors, text)),
+          ),
       ],
     );
   }
@@ -516,8 +533,8 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   // ---------------------------------------------------------------------
 
   Widget _resultList(PickerColors colors, TileText text) {
-    final hits = searchButtons(_entries, _query);
-    final query = _query.trim();
+    final query = _found.trim();
+    final hits = searchButtons(_entries, query);
     final model = widget.model;
     return Builder(
       builder: (context) => ListView.builder(
@@ -611,7 +628,7 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
             AppIcon('ic_search', size: 34, color: colors.faint),
             const SizedBox(height: 14),
             Text(
-              'Nothing called ${_query.trim()}',
+              'Nothing called ${_found.trim()}',
               textAlign: TextAlign.center,
               style: text.style(20, FontWeight.bold, colors.text),
             ),
@@ -999,7 +1016,7 @@ class _Section extends StatelessWidget {
     double start = 13,
     double end = 10,
     double gap = 10,
-    CheckPlace check = CheckPlace.inset,
+    CheckPlace? check,
   }) => TileSpec(
     entry: entry,
     title: entry.tile,
@@ -1007,7 +1024,8 @@ class _Section extends StatelessWidget {
     titleSize: size,
     sub: entry.sub,
     arrange: TileArrange.row,
-    check: check,
+    // Large words reach up to where the check sits inside the tile
+    check: check ?? (text.scaler.scale(1) > 1.2 ? CheckPlace.edge : CheckPlace.inset),
     picture: _pictureOf(model, entry, colors),
     iconSize: icon,
     start: start,

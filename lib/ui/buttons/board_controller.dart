@@ -58,6 +58,9 @@ abstract class BoardHost {
   /// Takes the message away: after Cancel or Done its Undo would only confuse.
   void clearNote();
 
+  /// A message with nothing to take back.
+  void say(String text);
+
   Future<void> pick(
     PickMode mode, {
     required List<String> Function() onRemote,
@@ -251,7 +254,7 @@ class BoardController extends ChangeNotifier {
 
   bool get _moving =>
       _globals.any((a) => a.active) ||
-      cells.values.any((c) => c.anims.any((a) => a.active)) ||
+      cells.values.any((c) => c.rename != null || c.anims.any((a) => a.active)) ||
       marks.values.any((m) => m.anims.any((a) => a.active));
 
   void _tick(Duration elapsed) {
@@ -276,6 +279,12 @@ class BoardController extends ChangeNotifier {
         anim.step(_clock);
       }
       cell.remember(_clock);
+    }
+    for (final cell in cells.values) {
+      if (cell.rename case (final at, final spot)? when _clock >= at) {
+        cell.rename = null;
+        _setName(cell, spot);
+      }
     }
     for (final mark in marks.values) {
       for (final anim in mark.anims) {
@@ -537,6 +546,7 @@ class BoardController extends ChangeNotifier {
       final key = spot.button.key;
       seen.add(key);
       var cell = cells[key];
+      double? swapping;
       if (cell == null && morph) {
         final old = cells.entries
             .where((e) => e.value.pos == spot.pos && !e.value.exiting && !wanted.contains(e.key))
@@ -548,7 +558,8 @@ class BoardController extends ChangeNotifier {
           cell.button = spot.button;
           cell.found = host.resolve(spot.button.id, layout);
           cell.swap.jump(0);
-          cell.swap.fade(1, now, delay: still ? 0 : popDelay + BoardMotion.swapDelay);
+          swapping = still ? 0 : popDelay + BoardMotion.swapDelay;
+          cell.swap.fade(1, now, delay: swapping);
         }
       }
       if (cell == null) {
@@ -613,7 +624,7 @@ class BoardController extends ChangeNotifier {
         }
         cell.size.spring(spot.disc, BoardMotion.settle, now, delay: moveDelay);
       }
-      _rename(cell, spot, moveDelay);
+      _rename(cell, spot, moveDelay, swapping);
     }
 
     for (final entry in cells.entries) {
@@ -650,20 +661,36 @@ class BoardController extends ChangeNotifier {
     return next.footerTop + footer + bar;
   }
 
-  void _rename(BoardCell cell, Spot spot, double delay) {
+  /// [swapping] is when the button's icon changes over, which its name does with
+  /// it.
+  void _rename(BoardCell cell, Spot spot, double delay, [double? swapping]) {
     final now = _clock;
     final held = _drag?.cell == cell;
+    final waiting = cell.rename;
+    cell.rename = null;
     if (spot.name == null) {
-      cell.nameAlpha.fade(0, now);
+      // The names go a moment before the rows close up
+      cell.nameAlpha.fade(0, now, delay: swapping ?? math.max(0, delay - BoardMotion.popDelay));
       return;
     }
-    if (spot.name != cell.name || spot.nameBox != cell.nameBox || spot.nameGap != cell.nameGap) {
-      cell.name = spot.name;
-      cell.nameBox = spot.nameBox;
-      cell.nameGap = spot.nameGap;
-      cell.label.ping();
+    if (waiting != null && waiting.$2.name == spot.name) {
+      cell.rename = (waiting.$1, spot);
+      return;
     }
-    if (!held) cell.nameAlpha.fade(1, now, delay: cell.nameAlpha.target == 0 ? 0.1 : 0);
+    if (swapping != null && cell.nameAlpha.target > 0 && spot.name != cell.name) {
+      cell.rename = (now + swapping, spot);
+      return;
+    }
+    _setName(cell, spot);
+    if (!held) cell.nameAlpha.fade(1, now, delay: cell.nameAlpha.target == 0 ? math.max(0.1, swapping ?? 0) : 0);
+  }
+
+  void _setName(BoardCell cell, Spot spot) {
+    if (spot.name == cell.name && spot.nameBox == cell.nameBox && spot.nameGap == cell.nameGap) return;
+    cell.name = spot.name;
+    cell.nameBox = spot.nameBox;
+    cell.nameGap = spot.nameGap;
+    cell.label.ping();
   }
 
   Map<String, (MarkKind, ButtonPos, Offset, double)> _marksFor(Board next) {
@@ -776,14 +803,15 @@ class BoardController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A change from the hold menu or Undo, played over the plain remote.
-  void change(ButtonLayout next) {
+  /// A change from the hold menu or Undo, played over the plain remote [after]
+  /// the list no longer covers it.
+  void change(ButtonLayout next, {double after = 0}) {
     final removed = next.ids.length < layout.ids.length;
     final added = next.ids.length > layout.ids.length;
     apply(
       next,
-      moveDelay: removed ? BoardMotion.closeUpDelay : 0,
-      popDelay: added ? BoardMotion.popDelay : 0,
+      moveDelay: after + (removed ? BoardMotion.closeUpDelay : 0),
+      popDelay: after + (added ? BoardMotion.popDelay : 0),
     );
   }
 
@@ -861,6 +889,12 @@ class BoardController extends ChangeNotifier {
   void openSwap(int key, {bool held = false}) {
     final cell = cells[key];
     if (!editing || _picking || cell == null || cell.exiting || !(held || _settled(cell))) return;
+    // Every pick would be turned down
+    if (!_hasBadge(cell)) {
+      Haptics.medium();
+      host.say('Power stays. Drag it to move it.');
+      return;
+    }
     _open(PickSwap(cell.button.id), cell.pos);
   }
 
@@ -950,7 +984,7 @@ class BoardController extends ChangeNotifier {
         next,
         moveDelay: seen,
         // The row makes room first, then the new buttons pop into it
-        popDelay: seen + BoardMotion.popDelay,
+        popDelay: seen + BoardMotion.listPopDelay,
         marksDelay: seen,
         morph: true,
       );
@@ -1043,6 +1077,10 @@ class BoardController extends ChangeNotifier {
     _ride = null;
     cell.ring.fade(1, now);
     cell.badge.fade(0, now);
+    if (cell.rename case (_, final spot)?) {
+      cell.rename = null;
+      _setName(cell, spot);
+    }
     cell.nameAlpha.fade(0, now);
     cell.press.jump(1);
     _follow(drag);

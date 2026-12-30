@@ -663,7 +663,7 @@ class _MainScreenState extends State<MainScreen>
   }
 
   /// Plays a change over the remote, or into the editor if it is open.
-  void _change(ButtonLayout next, {double popDelay = 0}) {
+  void _change(ButtonLayout next, {double popDelay = 0, double after = 0}) {
     final board = _board;
     if (board != null && board.editing) {
       board.apply(next, popDelay: popDelay);
@@ -673,7 +673,7 @@ class _MainScreenState extends State<MainScreen>
       if (_layout != RemoteLayout.full) return;
       _startBoard(editing: false);
     }
-    _board?.change(next);
+    _board?.change(next, after: after);
   }
 
   void _say(String text, ButtonLayout undoTo) {
@@ -890,8 +890,15 @@ class _MainScreenState extends State<MainScreen>
         onClosing: () {
           if (identical(next, before) || !mounted) return;
           // The swap plays once the list has uncovered the button
-          final y = (_places(next).at(pos)?.center.dy ?? 0) - (_scroll.hasClients ? _scroll.offset : 0);
-          _change(next, popDelay: BoardMotion.pagePast(y / _spec!.height));
+          final spot = _places(next).at(pos);
+          if (spot != null && _scroll.hasClients) {
+            // Clear of the message, while the list still covers the remote
+            final end = _scroll.position.viewportDimension - MediaQuery.viewPaddingOf(context).bottom - 48;
+            final low = spot.center.dy + spot.disc / 2 + 24 - end;
+            if (low > _scroll.offset) _scroll.jumpTo(math.min(low, _scroll.position.maxScrollExtent));
+          }
+          final y = (spot?.center.dy ?? 0) - (_scroll.hasClients ? _scroll.offset : 0);
+          _change(next, after: BoardMotion.pagePast(y / _spec!.height));
           final picked = next.at(pos);
           if (picked != null) _say('${_resolve(_finder(next), picked).action.name} is here now', before);
         },
@@ -1809,6 +1816,9 @@ class _BoardHost implements BoardHost {
 
   @override
   void clearNote() => _screen._note.value = null;
+
+  @override
+  void say(String text) => _screen._note.value = UndoNote(text);
 
   @override
   Future<void> pick(

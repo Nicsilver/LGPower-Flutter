@@ -3,6 +3,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -80,7 +81,8 @@ void prewarmPickerPage(
 }) {
   final navigator = Navigator.of(context);
   final host = _hostFor(navigator);
-  if (host.route != null && !host.route!.leaving) return;
+  // Also while it leaves: it still shows the page this would take
+  if (host.route != null) return;
   _warm(
     host,
     PickRequest(
@@ -242,7 +244,7 @@ class PickerRoute extends PageRoute<void> {
   }
 
   void cover() {
-    if (!leaving) controller!.value = 1;
+    if (!leaving && !controller!.isAnimating) controller!.value = 1;
   }
 
   void leave() {
@@ -397,9 +399,13 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
                 final up = animation.value;
                 final pull = _pull.value;
                 final slide = _route.reduceMotion ? 0.0 : (1 - up) * constraints.maxHeight;
-                // Round until it has arrived, and again while it is pulled
-                final arrived = up > 0.9999 || _route.reduceMotion;
-                final radius = arrived ? 28 * pull : (28 * pull).clamp(24.0, 28.0);
+                // Round until it is about to arrive, and again while it is pulled
+                final away = up > 0.9999 || _route.reduceMotion ? 0.0 : ((1 - up) * 12).clamp(0.0, 1.0);
+                final radius = math.max(28 * pull, 24 * away);
+                // Gone by the time it arrives, not all at once
+                final edge = _route.handedOver.value || _route.reduceMotion
+                    ? 0.0
+                    : math.max(away, pull * 6).clamp(0.0, 1.0);
                 final corners = BorderRadius.vertical(top: Radius.circular(radius.clamp(0, 28)));
                 return Transform.translate(
                   offset: Offset(0, slide + 24 * pull),
@@ -410,6 +416,12 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
                       // only its shadow shows where it ends
                       decoration: BoxDecoration(
                         borderRadius: corners,
+                        border: edge == 0
+                            ? null
+                            : Border.all(
+                                color: colors.edge.withValues(alpha: edge),
+                                strokeAlign: BorderSide.strokeAlignOutside,
+                              ),
                         boxShadow: [
                           if (radius > 0 && !_route.handedOver.value)
                             const BoxShadow(color: Color(0x40000000), blurRadius: 24),
@@ -437,10 +449,18 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
                   right: 16,
                   // It rides up and down with the keyboard
                   bottom: (keyboard > bar ? keyboard : bar) + 10,
-                  child: PickerMessageBar(
-                    model: _route.model,
-                    colors: colors,
-                    reduceMotion: () => _route.reduceMotion,
+                  // It leaves with the page
+                  child: AnimatedBuilder(
+                    animation: animation,
+                    builder: (context, child) => Transform.translate(
+                      offset: Offset(0, _route.reduceMotion ? 0 : (1 - animation.value) * constraints.maxHeight),
+                      child: child,
+                    ),
+                    child: PickerMessageBar(
+                      model: _route.model,
+                      colors: colors,
+                      reduceMotion: () => _route.reduceMotion,
+                    ),
                   ),
                 );
               },

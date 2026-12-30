@@ -202,7 +202,11 @@ void main() {
 
     await _type(tester, 'guide');
     await tester.tap(find.byTooltip('Clear search'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 32));
+    expect(_hit('guide'), findsOneWidget, reason: 'the results fade out, they are not cut');
     await _run(tester, 300);
+    expect(_hit('guide'), findsNothing);
     expect(find.text('Guide'), findsOneWidget);
 
     await _type(tester, 'guide');
@@ -427,11 +431,56 @@ void main() {
     await _end(tester);
   });
 
+  testWidgets('an app the TV lists while it is being searched for shows up', (tester) async {
+    final caller = await _caller(tester, apps: const []);
+    await caller.open(tester);
+    await _type(tester, 'hulu');
+    expect(find.text('Nothing called hulu'), findsOneWidget);
+    caller.client.apps = const [TvApp('hulu', 'Hulu')];
+    await tester.runAsync(() => tester.widget<PickerPage>(find.byType(PickerPage)).model.refresh());
+    await _run(tester, 300);
+    expect(_hit('app:hulu'), findsOneWidget);
+    expect(find.text('Nothing called hulu'), findsNothing);
+    await _end(tester);
+  });
+
+  testWidgets('building ahead leaves a page that is still leaving alone', (tester) async {
+    final caller = await _caller(tester);
+    await caller.open(tester);
+    await tester.tap(find.byTooltip('Close'));
+    await _run(tester, 64);
+    ButtonPicker.prewarm(
+      caller.context,
+      client: caller.client,
+      tvId: caller.tv,
+      hasIr: false,
+      onRemote: () => caller.onRemote,
+      onApps: (_) {},
+    );
+    await tester.pump(const Duration(milliseconds: 16));
+    expect(find.byType(PickerPage), findsOneWidget);
+    await _run(tester, 1500);
+    expect(caller.closed, 1);
+    await _end(tester);
+  });
+
   testWidgets('an iPhone swipes it away from the edge, and nothing there mentions IR', (tester) async {
     final caller = await _caller(tester);
     await caller.open(tester);
     final home = tester.getTopLeft(find.byType(PickerPage));
     expect(find.textContaining('IR', skipOffstage: false), findsNothing);
+
+    // A touch at the edge while it opens does not hurry it
+    await tester.tap(find.byTooltip('Close'));
+    await _run(tester, 700);
+    ButtonPicker.open(caller.context, caller.request(const PickAdd()));
+    await _run(tester, 80);
+    final moving = tester.getTopLeft(find.byType(PickerPage)).dy;
+    await tester.tapAt(const Offset(4, 860));
+    await tester.pump();
+    expect(tester.getTopLeft(find.byType(PickerPage)).dy, inExclusiveRange(moving * 0.5, moving + 1));
+    await _run(tester, 700);
+    caller.closing = caller.closed = 0;
 
     // Too short a swipe springs back
     await tester.timedDragFrom(const Offset(4, 500), const Offset(30, 0), const Duration(milliseconds: 600));

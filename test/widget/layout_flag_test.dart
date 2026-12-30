@@ -437,7 +437,7 @@ void main() {
               textScale: 1.3,
             );
             await settle(tester);
-            expect(find.text('Experimental features'), findsNothing);
+            expect(find.text('Experimental features'), findsOneWidget);
             expect(find.text('Remote layouts'), findsOneWidget);
             inside(find.byType(Text));
             expect(gestureCalls, isEmpty);

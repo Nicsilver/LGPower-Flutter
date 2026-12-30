@@ -67,6 +67,10 @@ abstract final class BoardMotion {
   static const addStep = 0.060;
   static const addSteps = 3;
   static const swapDelay = 0.060;
+
+  /// After the list, a new button waits until the row has made most of its room;
+  /// sooner it would come up on top of its neighbour.
+  static const listPopDelay = 0.120;
   static const swapIconScale = 0.6;
 
   /// How long after the list page starts to leave its top edge is about to pass

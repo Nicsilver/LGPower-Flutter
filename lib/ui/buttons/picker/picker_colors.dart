@@ -35,6 +35,8 @@ class PickerColors {
   // A raised grey on dark themes; on light ones a dark bar, which a pale grey
   // would not pass for
   late final message = ColorUtil.mix(page, text, light ? 0.82 : 0.2);
+  /// The page's edge while it moves over a remote of the same colour.
+  late final edge = ColorUtil.mix(page, text, light ? 0.12 : 0.24);
   late final onMessage = light ? page : text;
   late final ripple = light ? const Color(0x1F000000) : const Color(0x33FFFFFF);
 }

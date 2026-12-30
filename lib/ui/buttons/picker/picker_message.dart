@@ -102,10 +102,12 @@ class _PickerMessageBarState extends State<PickerMessageBar> with TickerProvider
               _dragged += details.delta.dy;
               if (_dragged > 20) widget.model.note.value = null;
             },
-            child: Material(
-              color: colors.message,
-              elevation: 8,
-              borderRadius: BorderRadius.circular(16),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: colors.message,
+                borderRadius: BorderRadius.circular(16),
+                boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 16, offset: Offset(0, 4))],
+              ),
               child: Semantics(
                 container: true,
                 liveRegion: true,

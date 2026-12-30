@@ -780,6 +780,34 @@ void main() {
   group('hold menu', () {
     Finder control(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
 
+    testWidgets('a swap low on a small remote is played in view, with its name', (tester) async {
+      final (_, prefs, tv) = await _remote(tester, size: const Size(360, 640));
+      await tester.longPressAt(tester.getCenter(find.text('Picture')) - const Offset(0, 35));
+      await _run(tester, 400);
+      await tester.tap(find.text('All buttons'));
+      await _run(tester, 1200);
+      await _pick(tester, 'Guide');
+      BoardCell? cell;
+      for (var t = 0; t < 400 && cell == null; t += 16) {
+        await tester.pump(_frame);
+        if (_editorIsOpen) cell = _cell(tester, 'guide');
+      }
+      final page = find.text('Swap Picture', skipOffstage: false);
+      while (cell!.swap.value == 0) {
+        expect(cell.name!.text, 'Picture');
+        await tester.pump(_frame);
+      }
+      final low = _onScreen(tester, cell.center).dy + cell.size.value / 2;
+      expect(low, lessThan(640 - 48));
+      expect(page.evaluate().isEmpty || tester.getTopLeft(page).dy > low, isTrue);
+      await _run(tester, 100);
+      expect(cell.name!.text, 'Guide');
+      await _run(tester, 900);
+      await settle(tester);
+      expect(_saved(prefs, tv).bottom.single, contains('guide'));
+      await unmount(tester);
+    });
+
     testWidgets('opens on a button without a hold of its own, and only then sends nothing', (tester) async {
       final (client, prefs, tv) = await _remote(tester);
       final ticks = _ticks(tester);
@@ -1162,7 +1190,7 @@ void main() {
     await _run(tester, 400);
     await gesture.up(timeStamp: const Duration(milliseconds: 400));
     await _run(tester, 500);
-    expect(find.text('Swap button'), findsOneWidget);
+    expect(find.text('Swap Home'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
     await _run(tester, 7000);
 
@@ -1191,8 +1219,7 @@ void main() {
     final board = _board(tester);
     await tester.tapAt(_at(tester, 'keyboard'));
     await settle(tester);
-    await tester.tap(find.text('Power'));
-    await tester.pump();
+    await _pick(tester, 'Power');
     await _run(tester, 1200);
     expect(_cell(tester, 'power').badge.value, 1);
     await tester.tapAt(_badge(tester, 'power'));
@@ -1200,6 +1227,10 @@ void main() {
     expect(board.layout.top.single, ['touchpad', 'power', 'play_pause']);
     expect(_cell(tester, 'power').badge.value, 0);
     expect(board.remove(_cell(tester, 'power').button.key), isFalse);
+    await tester.tapAt(_at(tester, 'power'));
+    await settle(tester);
+    expect(find.text('Swap Power'), findsNothing);
+    expect(find.text('Power stays. Drag it to move it.'), findsOneWidget);
     await _done(tester);
     await unmount(tester);
   });
