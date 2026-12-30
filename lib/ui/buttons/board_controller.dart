@@ -114,6 +114,11 @@ class _Drag {
   double? startY;
   bool clearOfEdge = false;
 
+  /// Where on the screen the finger came down, and whether it has gone anywhere
+  /// since.
+  Offset cameDown = Offset.zero;
+  bool still = true;
+
   /// Where the gap would sit in each row, worked out once.
   final gaps = <(Zone, int), List<double>>{};
 }
@@ -1060,6 +1065,8 @@ class BoardController extends ChangeNotifier {
     final drag = _drag = _Drag(cell, cell.pos, layout, cell.center - down)
       ..finger = at
       ..global = global;
+    drag.cameDown = global - (at - down);
+    drag.still = (at - down).distance <= BoardMotion.slop;
     drag.startY = (host.root?.findRenderObject() as RenderBox?)?.globalToLocal(global).dy;
     final now = _clock;
     final still = reduce;
@@ -1160,6 +1167,7 @@ class BoardController extends ChangeNotifier {
     drag.movedAt = _clock;
     drag.finger = at;
     drag.global = global;
+    if ((global - drag.cameDown).distance > BoardMotion.slop) drag.still = false;
     _follow(drag);
     _aim(drag);
     _wake();
@@ -1180,6 +1188,8 @@ class BoardController extends ChangeNotifier {
   }
 
   void _edgeScroll(_Drag drag, double dt) {
+    // A finger that has not moved since it took hold must not set the page off
+    if (drag.still) return;
     final scroll = host.scroll;
     final root = host.root?.findRenderObject() as RenderBox?;
     final surface = host.surface?.findRenderObject() as RenderBox?;
@@ -1192,10 +1202,10 @@ class BoardController extends ChangeNotifier {
         : y > bottom
         ? math.min(1.0, (y - bottom) / BoardMotion.edgeZone)
         : 0.0;
-    // A button picked up already beside an edge does not set the page off by
-    // itself
+    // A button picked up already beside an edge does not set the page off until
+    // it has left the edge, or gone further in
     final from = drag.startY ??= y;
-    if (depth == 0 || (y - from) * depth < 0) drag.clearOfEdge = true;
+    if (depth == 0) drag.clearOfEdge = true;
     if (depth == 0) {
       drag.edgeSince = null;
       return;

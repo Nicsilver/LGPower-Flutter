@@ -1375,6 +1375,29 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('an edge the finger is not heading for leaves the page alone', (tester) async {
+    await _remote(tester, layout: _twoRows, size: const Size(360, 640), textScale: 1.5);
+    final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).first).controller!;
+    scroll.jumpTo(scroll.offset + tester.getCenter(_control('Screen Off')).dy - 605);
+    await tester.pump();
+    expect(tester.getCenter(_control('Screen Off')).dy, closeTo(605, 1));
+    final was = scroll.offset;
+    expect(scroll.position.maxScrollExtent - was, greaterThan(20));
+    final (gesture, from) = await _hold(tester, 'Screen Off');
+    await _run(tester, 1500);
+    expect(scroll.offset, was, reason: 'the finger has not moved');
+    final up = from - const Offset(0, 14);
+    await _carry(tester, gesture, from, up);
+    await _run(tester, 1500);
+    expect(scroll.offset, was, reason: 'the finger went away from the edge');
+    await _carry(tester, gesture, up, from + const Offset(0, 28));
+    await _run(tester, 1500);
+    expect(scroll.offset, greaterThan(was));
+    await _lift(tester, gesture);
+    await _done(tester);
+    await unmount(tester);
+  });
+
   testWidgets('a screen reader can move and remove', (tester) async {
     final handle = tester.ensureSemantics();
     await _remote(tester);
