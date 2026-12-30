@@ -16,7 +16,7 @@ class ButtonStore {
 
   /// Saved as `<key>_<tv id>`, the way shortcuts are; [TvStore.remove] drops
   /// them with the TV.
-  static const perTvKeys = [_layout];
+  static const perTvKeys = [_layout, 'picker_apps'];
 
   static bool editingOn(Prefs prefs) => prefs.getBool(_editing) ?? false;
 

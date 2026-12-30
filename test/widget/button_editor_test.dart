@@ -90,6 +90,14 @@ Future<void> _openEditor(WidgetTester tester) async {
   await _run(tester, 1200);
 }
 
+/// Taps a tile of the list, which may be further down the page.
+Future<void> _pick(WidgetTester tester, String tile) async {
+  await tester.ensureVisible(find.text(tile));
+  await tester.pump();
+  await tester.tap(find.text(tile));
+  await tester.pump();
+}
+
 Future<void> _done(WidgetTester tester) async {
   await tester.tap(find.text('Done'));
   await _run(tester, 600);
@@ -735,9 +743,8 @@ void main() {
     final where = _at(tester, 'touchpad');
     await tester.tapAt(where);
     await settle(tester);
-    expect(find.text('Swap button'), findsOneWidget);
-    await tester.tap(find.text('Power'));
-    await tester.pump();
+    expect(find.text('Swap Touchpad'), findsOneWidget);
+    await _pick(tester, 'Power');
     await _run(tester, 1200);
     expect(board.layout.top.single, ['power', 'power', 'keyboard', 'play_pause']);
     expect((_at(tester, 'power', at: 1) - where).distance, lessThan(1));
@@ -745,12 +752,9 @@ void main() {
     await tester.tapAt(_onScreen(tester, board.marks['plus:top0']!.center));
     await settle(tester);
     expect(find.text('Add a button'), findsOneWidget);
-    await tester.tap(find.text('Home'));
-    await tester.pump();
-    await tester.tap(find.text('Back'));
-    await tester.pump();
-    await tester.tap(find.text('Menu'));
-    await tester.pump();
+    await _pick(tester, 'Home');
+    await _pick(tester, 'Back');
+    await _pick(tester, 'Menu');
     expect(find.text('This row is full. Six is the most.'), findsOneWidget);
     await tester.tap(find.byTooltip('Close'));
     await tester.pump();
