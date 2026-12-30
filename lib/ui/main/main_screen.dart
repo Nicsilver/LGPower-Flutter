@@ -159,6 +159,7 @@ class _MainScreenState extends State<MainScreen>
   final _menus = <_Menu>[];
   bool _editPending = false;
   bool _listOpen = false;
+  Timer? _listAhead;
   double _backProgress = 0;
 
   @override
@@ -310,6 +311,8 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     WidgetsBinding.instance.removeObserver(this);
+    _listAhead?.cancel();
+    ButtonPicker.cool();
     _board?.dispose();
     _note.dispose();
     _scroll.dispose();
@@ -636,6 +639,7 @@ class _MainScreenState extends State<MainScreen>
     final board = BoardController(_boardHost, this, _controller.buttons, editing: editing, veilFrom: veilFrom);
     setState(() => _board = board);
     if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+    if (editing) _prepareList(const Duration(milliseconds: 700));
   }
 
   // The remote is rebuilt under the board in this frame; the board goes after it
@@ -772,6 +776,27 @@ class _MainScreenState extends State<MainScreen>
     final scrolled = _scroll.hasClients ? _scroll.offset : 0.0;
     Haptics.heavy();
     setState(() => _menus.add(_Menu(pos, button, layout, spot.center - Offset(0, scrolled), spot.disc)));
+    _prepareList(const Duration(milliseconds: 400));
+  }
+
+  // Built once things are still, so that the first opening of the list does not
+  // stutter
+  void _prepareList(Duration after) {
+    _listAhead?.cancel();
+    _listAhead = Timer(after, () {
+      if (!mounted) return;
+      // Not under a button in the air
+      if (_board?.dragged != null) return _prepareList(after);
+      final tv = TvStore.activeId(_controller.prefs);
+      ButtonPicker.prewarm(
+        context,
+        client: _controller.client,
+        tvId: tv,
+        hasIr: _hasIrEmitter,
+        onRemote: () => _board?.layout.ids ?? _controller.buttons.ids,
+        onApps: (apps) => _controller.setInstalledApps(tv, apps),
+      );
+    });
   }
 
   Widget _holdMenu(_Menu menu) {
@@ -863,9 +888,18 @@ class _MainScreenState extends State<MainScreen>
     required PickResult Function(String id, [String? name]) onPick,
     required VoidCallback onClosing,
     required VoidCallback onClosed,
+    VoidCallback? onUndo,
+    bool dimmed = false,
   }) async {
     if (_listOpen) return;
     _listOpen = true;
+    // Free again as soon as the list starts to leave
+    var leaving = false;
+    void release() {
+      if (!leaving) _listOpen = false;
+      leaving = true;
+    }
+
     final tv = TvStore.activeId(_controller.prefs);
     try {
       await ButtonPicker.open(
@@ -874,16 +908,21 @@ class _MainScreenState extends State<MainScreen>
           mode: mode,
           onRemote: onRemote,
           onPick: onPick,
-          onClosing: onClosing,
+          onClosing: () {
+            release();
+            onClosing();
+          },
           onClosed: onClosed,
           client: _controller.client,
           tvId: tv,
           hasIr: _hasIrEmitter,
           onApps: (apps) => _controller.setInstalledApps(tv, apps),
+          onUndo: onUndo,
+          dimmed: dimmed,
         ),
       );
     } finally {
-      _listOpen = false;
+      release();
     }
   }
 
@@ -1752,7 +1791,17 @@ class _BoardHost implements BoardHost {
     required PickResult Function(String id, [String? name]) onPick,
     required VoidCallback onClosing,
     required VoidCallback onClosed,
-  }) => _screen._openList(mode, onRemote: onRemote, onPick: onPick, onClosing: onClosing, onClosed: onClosed);
+    VoidCallback? onUndo,
+  }) => _screen._openList(
+    mode,
+    onRemote: onRemote,
+    onPick: onPick,
+    onClosing: onClosing,
+    onClosed: onClosed,
+    onUndo: onUndo,
+    // The editor's own veil is already over the remote
+    dimmed: true,
+  );
 }
 
 /// What the remote's buttons do on this screen.

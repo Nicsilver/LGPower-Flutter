@@ -61,6 +61,7 @@ abstract class BoardHost {
     required PickResult Function(String id, [String? name]) onPick,
     required VoidCallback onClosing,
     required VoidCallback onClosed,
+    VoidCallback? onUndo,
   });
 }
 
@@ -815,6 +816,8 @@ class BoardController extends ChangeNotifier {
     wiggle.to(0, now, BoardMotion.wiggleOut);
     _veil.fade(BoardMotion.listVeil, now);
     _wake();
+    // As it was before the last button the list added
+    ButtonLayout? last;
 
     PickResult picked(String id, [String? name]) {
       final ButtonLayout next;
@@ -834,6 +837,7 @@ class BoardController extends ChangeNotifier {
       }
       Haptics.light();
       // The remote shows it when the page is on its way out
+      last = layout;
       layout = next;
       return PickResult.landed;
     }
@@ -848,11 +852,16 @@ class BoardController extends ChangeNotifier {
             if (cell != _drag?.cell) cell.ring.fade(0, _clock);
           }
           _listClosing(pos, before);
-        },
-        onClosed: () {
+          // A plus may be tapped while the list is still leaving
           _picking = false;
-          _wake();
         },
+        onClosed: _wake,
+        onUndo: pick is PickAdd
+            ? () {
+                layout = last ?? layout;
+                last = null;
+              }
+            : null,
       ),
     );
   }
