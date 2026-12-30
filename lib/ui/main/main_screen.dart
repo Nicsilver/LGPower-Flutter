@@ -1281,7 +1281,14 @@ class _MainScreenState extends State<MainScreen>
               child: padded(_title(theme)),
             ),
             const Spacer(),
-            _shifted(board?.shortcutShift, padded(ShortcutsRow(key: _shortcutsKey, controller: _controller))),
+            _shifted(
+              board?.shortcutShift,
+              // Gone while the editor's own row stands in their place
+              FadeTransition(
+                opacity: board == null ? kAlwaysCompleteAnimation : ReverseAnimation(board.headerLevel),
+                child: padded(ShortcutsRow(key: _shortcutsKey, controller: _controller)),
+              ),
+            ),
             const Spacer(),
             buttons.topRows(),
             const Spacer(),

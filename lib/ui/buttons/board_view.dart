@@ -40,6 +40,7 @@ bool boardScrolls(ScrollController scroll) =>
     scroll.hasClients && scroll.position.maxScrollExtent > _barelyScrolls;
 
 const _edgeWidth = 40.0;
+const _panelHeight = 52.0;
 const _faceBox = 96.0;
 const _nameBoxWidth = 120.0;
 const _nameBoxHeight = 90.0;
@@ -1107,11 +1108,13 @@ class _ShortcutsPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
+    final room = board.real.shortcutsHeight;
+    final height = math.min(room, _panelHeight);
     return Positioned(
       left: margin,
       right: margin,
-      top: board.real.shortcutsTop,
-      height: board.real.shortcutsHeight,
+      top: board.real.shortcutsTop + (room - height) / 2,
+      height: height,
       child: AnimatedBuilder(
         animation: board.shortcutShift,
         builder: (context, child) => Transform.translate(offset: Offset(0, board.shortcutShift.value), child: child),

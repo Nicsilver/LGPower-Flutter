@@ -21,6 +21,7 @@ import 'package:lgpower/ui/buttons/slots.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
 import 'package:lgpower/ui/main/widgets/circle_button.dart';
 import 'package:lgpower/ui/main/widgets/dpad.dart';
+import 'package:lgpower/ui/main/widgets/shortcuts_row.dart';
 import 'package:lgpower/ui/main/widgets/ripple.dart';
 import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 
@@ -749,6 +750,54 @@ void main() {
     await _done(tester);
     expect(_saved(prefs, tv).dial[1], '');
     await unmount(tester);
+  });
+
+  testWidgets('the app shortcuts give way to one plain row in the middle of their space', (tester) async {
+    for (final count in [1, 4]) {
+      await _remote(tester, shortcuts: [for (var i = 0; i < count; i++) TvApp('app$i', 'App $i')]);
+      final discs = _discs(tester);
+      final row = find.byType(ShortcutsRow);
+      final space = tester.getRect(row);
+      double shown() =>
+          tester.widget<FadeTransition>(find.ancestor(of: row, matching: find.byType(FadeTransition)).first).opacity.value;
+      expect(shown(), 1);
+      await _openEditor(tester);
+      final panel = find.ancestor(of: find.text('App shortcuts'), matching: find.byType(Material)).first;
+      expect(tester.getSize(panel).height, 52);
+      expect(tester.getCenter(panel).dy, closeTo(space.center.dy, 0.5), reason: '$count in ${space.height}');
+      expect(shown(), 0);
+      expect(_discs(tester), discs, reason: 'no button moves');
+      await _done(tester);
+      expect(shown(), 1);
+      await unmount(tester);
+    }
+  });
+
+  testWidgets('extra rows are closed before the editor hands the remote back', (tester) async {
+    for (final size in [const Size(402, 874), const Size(360, 640)]) {
+      await _remote(tester, size: size);
+      final discs = _discs(tester);
+      await _openEditor(tester);
+      await tester.ensureVisible(find.text('More rows'));
+      await tester.tap(find.text('More rows'));
+      await _run(tester, 900);
+      final board = _board(tester);
+      expect(board.marks.keys, containsAll(['row:top1', 'row:bottom1']));
+      await tester.tap(find.text('Done'));
+      var last = <String, Offset>{};
+      for (var i = 0; i < 80 && _editorIsOpen; i++) {
+        last = {for (final c in board.cells.values) c.button.id: _onScreen(tester, c.center)};
+        await tester.pump(_frame);
+      }
+      expect(_editorIsOpen, isFalse);
+      // The frame before the swap already had every button where the remote has it
+      for (final disc in _discs(tester)) {
+        final nearest = last.values.map((c) => (c - disc.center).distance).reduce(math.min);
+        expect(nearest, lessThan(1), reason: '$size $disc');
+      }
+      expect(_discs(tester).length, discs.length);
+      await unmount(tester);
+    }
   });
 
   testWidgets('Cancel puts back three changes, Reset goes to default, More rows adds and drops rows', (tester) async {
