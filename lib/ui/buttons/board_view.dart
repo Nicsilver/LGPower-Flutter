@@ -111,9 +111,10 @@ class BoardSurface extends StatelessWidget {
           ),
           // Not while a button is in the air, which a screen reader cannot do anyway
           if (board.editing)
-            Positioned.fill(child: board.dragged == null ? _Actions(board: board) : const SizedBox.shrink()),
+            Positioned.fill(key: const ValueKey('actions'), child: board.dragged == null ? _Actions(board: board) : const SizedBox.shrink()),
           if (editing)
             Positioned(
+              key: const ValueKey('footer'),
               left: 0,
               right: 0,
               top: 0,
@@ -898,9 +899,8 @@ class BoardHeader extends StatelessWidget {
                       style: TextButton.styleFrom(
                         foregroundColor: theme.secondaryText,
                         minimumSize: const Size(64, 44),
-                        textStyle: const TextStyle(fontSize: 15),
                       ),
-                      child: const Text('Cancel', maxLines: 1),
+                      child: const Text('Cancel', maxLines: 1, style: TextStyle(fontSize: 15)),
                     ),
                     Expanded(
                       child: FittedBox(
@@ -923,9 +923,12 @@ class BoardHeader extends StatelessWidget {
                         backgroundColor: theme.primaryText,
                         foregroundColor: theme.windowBg,
                         minimumSize: const Size(68, 36),
-                        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                       ),
-                      child: const Text('Done', maxLines: 1),
+                      child: const Text(
+                        'Done',
+                        maxLines: 1,
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
+                      ),
                     ),
                   ],
                 ),
@@ -968,9 +971,13 @@ class _Footer extends StatelessWidget {
                     style: TextButton.styleFrom(
                       foregroundColor: theme.primaryText,
                       minimumSize: const Size(48, 44),
-                      textStyle: const TextStyle(fontSize: 14),
                     ),
-                    child: const Text('Reset to default', maxLines: 1, overflow: TextOverflow.ellipsis),
+                    child: const Text(
+                      'Reset to default',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 14),
+                    ),
                   ),
                 ),
                 Flexible(
@@ -1049,9 +1056,8 @@ class _ShortcutsPill extends StatelessWidget {
                   foregroundColor: theme.primaryText,
                   minimumSize: const Size(48, 44),
                   side: BorderSide(color: theme.btnGhostBorder),
-                  textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
                 ),
-                child: const Text('Edit app shortcuts'),
+                child: const Text('Edit app shortcuts', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
               ),
             ),
           ),

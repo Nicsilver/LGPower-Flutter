@@ -49,6 +49,9 @@ abstract class BoardHost {
   /// A message with Undo, which goes back to [undoTo].
   void note(String text, ButtonLayout undoTo);
 
+  /// Takes the message away: after Cancel or Done its Undo would only confuse.
+  void clearNote();
+
   Future<void> pick(
     PickMode mode, {
     required List<String> Function() onRemote,
@@ -366,11 +369,16 @@ class BoardController extends ChangeNotifier {
   bool _hasBadge(BoardCell cell) => cell.button.id != ButtonActions.power;
 
   /// Keeps what was changed.
-  void done() => _leave(BoardMotion.settle);
+  void done() {
+    if (mode != BoardMode.edit) return;
+    host.clearNote();
+    _leave(BoardMotion.settle);
+  }
 
   /// Puts everything back as it was, and leaves.
   void cancel() {
     if (mode != BoardMode.edit) return;
+    host.clearNote();
     final spring = changed ? BoardMotion.page : BoardMotion.settle;
     layout = original;
     _leave(spring);
@@ -716,6 +724,13 @@ class BoardController extends ChangeNotifier {
     host.note('The normal remote is back', before);
   }
 
+  /// The message lies over the footer, which fades out below it and back.
+  void underMessage(bool shown) {
+    if (!editing) return;
+    _footerAlpha.fade(shown ? 0 : 1, _clock);
+    _wake();
+  }
+
   void setMoreRows(bool on) {
     if (!editing || on == moreRows) return;
     Haptics.light();
@@ -814,7 +829,8 @@ class BoardController extends ChangeNotifier {
       _retarget(
         next,
         moveDelay: BoardMotion.pageMostlyGone,
-        popDelay: BoardMotion.pageMostlyGone,
+        // The row makes room first, then the new buttons pop into it
+        popDelay: BoardMotion.pageMostlyGone + BoardMotion.popDelay,
         marksDelay: BoardMotion.pageMostlyGone,
         morph: true,
       );

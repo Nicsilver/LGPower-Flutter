@@ -179,6 +179,7 @@ class _MainScreenState extends State<MainScreen>
       return;
     }
     WidgetsBinding.instance.addObserver(this);
+    _note.addListener(() => _board?.underMessage(_note.value != null));
     WifiRadio.holdLowLatency();
     unawaited(_bootstrap());
   }
@@ -907,8 +908,10 @@ class _MainScreenState extends State<MainScreen>
     final board = _board;
     final bar = MediaQuery.viewPaddingOf(context).bottom;
     return [
+      // Keyed, so the message keeps its state when the board comes and goes
       if (board != null)
         Positioned.fill(
+          key: const ValueKey('board'),
           child: ListenableBuilder(
             listenable: board,
             builder: (context, _) => Stack(
@@ -936,6 +939,7 @@ class _MainScreenState extends State<MainScreen>
         ),
       for (final menu in _menus) _holdMenu(menu),
       Positioned(
+        key: const ValueKey('message'),
         left: 16,
         right: 16,
         // Above a navigation bar with buttons; a gesture line may lie under it
@@ -1736,6 +1740,9 @@ class _BoardHost implements BoardHost {
 
   @override
   void note(String text, ButtonLayout undoTo) => _screen._say(text, undoTo);
+
+  @override
+  void clearNote() => _screen._note.value = null;
 
   @override
   Future<void> pick(

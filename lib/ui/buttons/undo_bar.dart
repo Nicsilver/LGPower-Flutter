@@ -146,9 +146,8 @@ class _UndoBarState extends State<UndoBar> with TickerProviderStateMixin {
                         style: TextButton.styleFrom(
                           foregroundColor: theme.primaryText,
                           minimumSize: const Size(64, 44),
-                          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold),
                         ),
-                        child: const Text('Undo'),
+                        child: const Text('Undo', style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
                       ),
                       const SizedBox(width: 4),
                     ],
