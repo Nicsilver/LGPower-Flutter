@@ -421,8 +421,9 @@ Widget buttonIcon(
   ThemeConfig theme,
   RemoteController controller,
 ) {
-  Widget word(String text, {Color? color, double? fontSize}) => Text(
+  Widget word(String text, {Color? color, double? fontSize, TextScaler? scaler}) => Text(
     text,
+    textScaler: scaler,
     // Longer words would not fit inside the circle at the size "123" has
     style: TextStyle(
       fontSize: fontSize ?? (text.length > 3 ? 11 : 15),
@@ -435,8 +436,11 @@ Widget buttonIcon(
     case SvgActionIcon(:final name, size: final iconSize, :final tinted):
       return AppIcon(name, size: iconSize, color: tinted && action.fill == null ? tint : null);
     case WordActionIcon(:final text):
-      // A digit is the whole button, so it is shown big
-      return word(text, fontSize: action.label.isEmpty ? 22 : null);
+      // A digit or the dash is the whole button, so it fills the disc; the disc
+      // does not grow with the text size, so neither does it
+      return action.group == ActionGroup.numbers
+          ? word(text, fontSize: size * 0.44, scaler: TextScaler.noScaling)
+          : word(text);
     case BlankActionIcon():
       return const SizedBox.shrink();
     case AppActionIcon(:final appId):

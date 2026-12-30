@@ -19,7 +19,7 @@ import 'picker_model.dart';
 import 'picker_page.dart';
 
 /// Tiles added per frame while the page is built ahead.
-const _perFrame = 24;
+const _perFrame = 16;
 
 class _Host {
   _Host(this.navigator);
@@ -118,6 +118,8 @@ void _warm(_Host host, PickRequest request) {
     );
     host.navigator.overlay!.insert(host.holder!);
   }
+  // A page built afresh starts empty
+  if (host.ahead.value?.$1 != host.pageKey) model.budget.value = 0;
   host.ahead.value = (host.pageKey, model);
 
   void grow() {

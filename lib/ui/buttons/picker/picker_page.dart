@@ -69,6 +69,12 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   late var _data = widget.model.data.value;
   late var _entries = widget.model.entriesOf(_data);
   String _query = '';
+
+  // A keystroke, or the page moving from where it was built ahead, rebuilds the
+  // page; a section that would come out the same is handed back as it was
+  final _built = <PickerGroup, (Object, Widget)>{};
+  (Object, TileText)? _measure;
+  (Object, PickerColors)? _paint;
   Timer? _wait;
   bool _nothing = false;
 
@@ -264,8 +270,11 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
-    final colors = PickerColors(theme);
-    final text = TileText.of(context);
+    if (_paint?.$1 != theme) _paint = (theme, PickerColors(theme));
+    final colors = _paint!.$2;
+    final style = (Theme.of(context).textTheme.bodyMedium, MediaQuery.textScalerOf(context), MediaQuery.boldTextOf(context));
+    if (_measure?.$1 != style) _measure = (style, TileText.of(context));
+    final text = _measure!.$2;
     final model = widget.model;
     return Material(
       color: colors.page,
@@ -479,6 +488,12 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
   }
 
   Widget _section(PickerGroup group, List<PickerEntry> entries, int allowed, PickerColors colors, TileText text) {
+    // A budget past the section's own tiles changes nothing in it; the odd few
+    // are the tiles a section draws twice
+    final shown = math.min(allowed, entries.length + 8);
+    final key = (widget.model, _data, colors, text, shown);
+    final built = _built[group];
+    if (built != null && built.$1 == key) return built.$2;
     Widget section() => _Section(
       model: widget.model,
       data: _data,
@@ -489,8 +504,11 @@ class PickerPageState extends State<PickerPage> with SingleTickerProviderStateMi
       group: group,
     );
     // Only the app tiles change colour as icons arrive
-    if (group != PickerGroup.apps) return section();
-    return ValueListenableBuilder(valueListenable: widget.model.icons, builder: (context, _, _) => section());
+    final widgetBuilt = group != PickerGroup.apps
+        ? section()
+        : ValueListenableBuilder(valueListenable: widget.model.icons, builder: (context, _, _) => section());
+    _built[group] = (key, widgetBuilt);
+    return widgetBuilt;
   }
 
   // ---------------------------------------------------------------------

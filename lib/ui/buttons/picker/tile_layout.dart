@@ -129,7 +129,14 @@ class TileText {
   final TextScaler scaler;
   final bool boldText;
 
-  final _widths = <(String, double, FontWeight), double>{};
+  // Shared by every build: shaping a page's worth of words takes several frames
+  static final _measured = <(String, double, FontWeight, String?, TextScaler, double?), double>{};
+
+  double _remember(String text, double size, FontWeight weight, double? maxWidth, double Function() measure) {
+    if (_measured.length > 6000) _measured.clear();
+    final drawn = boldText ? FontWeight.bold : weight;
+    return _measured.putIfAbsent((text, size, drawn, base.fontFamily, scaler, maxWidth), measure);
+  }
 
   TextStyle style(double size, [FontWeight weight = FontWeight.w400, Color? color]) => base.copyWith(
     fontSize: size,
@@ -148,25 +155,24 @@ class TileText {
   );
 
   /// The width of [text] on one line.
-  double width(String text, double size, [FontWeight weight = FontWeight.w400]) => _widths.putIfAbsent(
-    (text, size, weight),
-    () {
-      final painter = _painter(text, size, weight)..layout();
-      final width = painter.maxIntrinsicWidth.ceilToDouble();
-      painter.dispose();
-      return width;
-    },
-  );
+  double width(String text, double size, [FontWeight weight = FontWeight.w400]) =>
+      _remember(text, size, weight, null, () {
+        final painter = _painter(text, size, weight)..layout();
+        final width = painter.maxIntrinsicWidth.ceilToDouble();
+        painter.dispose();
+        return width;
+      });
 
   double longestWord(String text, double size, [FontWeight weight = FontWeight.w400]) =>
       text.split(' ').fold(0.0, (w, word) => math.max(w, width(word, size, weight)));
 
-  double height(String text, double size, FontWeight weight, double maxWidth) {
-    final painter = _painter(text, size, weight, maxLines: 3)..layout(maxWidth: math.max(1, maxWidth));
-    final height = painter.height;
-    painter.dispose();
-    return height;
-  }
+  double height(String text, double size, FontWeight weight, double maxWidth) =>
+      _remember(text, size, weight, maxWidth, () {
+        final painter = _painter(text, size, weight, maxLines: 3)..layout(maxWidth: math.max(1, maxWidth));
+        final height = painter.height;
+        painter.dispose();
+        return height;
+      });
 
   FontWeight _titleWeight(TileSpec t) => t.titleSpan == null ? t.titleWeight : FontWeight.bold;
 
