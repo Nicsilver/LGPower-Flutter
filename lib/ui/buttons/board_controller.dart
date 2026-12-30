@@ -104,6 +104,8 @@ class _Drag {
   Offset? last;
 
   double? edgeSince;
+  double? startY;
+  bool clearOfEdge = false;
 
   /// Where the gap would sit in each row, worked out once.
   final gaps = <(Zone, int), List<double>>{};
@@ -129,7 +131,8 @@ class BoardController extends ChangeNotifier {
     _retarget(real);
     _initial = false;
     if (editing) {
-      moreRows = entry.topRows.length > 1 || entry.bottomRows.length > 1;
+      // An empty row added on the way in would move every button
+      moreRows = entry.topRows.length > 1 && entry.bottomRows.length > 1;
       _enter(veilFrom);
     }
   }
@@ -699,11 +702,14 @@ class BoardController extends ChangeNotifier {
     );
   }
 
-  /// The minus. A button that only just slid under the finger is left alone.
+  // A finger aimed at what was there before must not hit what has just slid under it
+  bool _settled(BoardCell cell) => !cell.movedSince(_clock - BoardMotion.guardTime, BoardMotion.guardMove);
+
+  /// The minus.
   bool remove(int key) {
     final cell = cells[key];
     if (!editing || _drag != null || cell == null || cell.exiting || !_hasBadge(cell)) return false;
-    if (cell.movedSince(_clock - BoardMotion.guardTime, BoardMotion.guardMove)) return false;
+    if (!_settled(cell)) return false;
     final next = layout.remove(cell.pos);
     if (identical(next, layout)) return false;
     final before = layout;
@@ -734,7 +740,21 @@ class BoardController extends ChangeNotifier {
   void setMoreRows(bool on) {
     if (!editing || on == moreRows) return;
     Haptics.light();
-    apply(layout, moreRows: on, popDelay: on ? 0.080 : 0);
+    apply(layout, moreRows: on, popDelay: on ? BoardMotion.moreRowsPopDelay : 0);
+    if (!on) return;
+    // The switch stays under the finger: the page goes with its end as that
+    // moves down
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final scroll = host.scroll;
+      if (_disposed || !scroll.hasClients) return;
+      final end = scroll.position.maxScrollExtent;
+      if (end <= scroll.offset) return;
+      if (reduce) {
+        scroll.jumpTo(end);
+      } else {
+        scroll.animateTo(end, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
+      }
+    });
   }
 
   /// Moves a button one step for a screen reader, which cannot drag.
@@ -753,7 +773,7 @@ class BoardController extends ChangeNotifier {
 
   void openSwap(int key) {
     final cell = cells[key];
-    if (!editing || _picking || cell == null || cell.exiting) return;
+    if (!editing || _picking || cell == null || cell.exiting || !_settled(cell)) return;
     _open(PickSwap(cell.button.id), cell.pos);
   }
 
@@ -895,6 +915,7 @@ class BoardController extends ChangeNotifier {
     final drag = _drag = _Drag(cell, cell.pos, layout, cell.center - down)
       ..finger = at
       ..global = global;
+    drag.startY = (host.root?.findRenderObject() as RenderBox?)?.globalToLocal(global).dy;
     final now = _clock;
     final still = reduce;
     drag.dx.jump(down.dx - at.dx);
@@ -974,10 +995,15 @@ class BoardController extends ChangeNotifier {
         : y > bottom
         ? math.min(1.0, (y - bottom) / BoardMotion.edgeZone)
         : 0.0;
+    // A button picked up already beside an edge does not set the page off by
+    // itself
+    final from = drag.startY ??= y;
+    if (depth == 0 || (y - from) * depth < 0) drag.clearOfEdge = true;
     if (depth == 0) {
       drag.edgeSince = null;
       return;
     }
+    if (!drag.clearOfEdge && (y - from) * depth < BoardMotion.edgeStart) return;
     final since = drag.edgeSince ??= _clock;
     if (_clock - since < BoardMotion.edgeDelay) return;
     final to = (scroll.offset + BoardMotion.edgeSpeed * depth * depth.abs() * dt)

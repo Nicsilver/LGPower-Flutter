@@ -289,7 +289,12 @@ void main() {
     });
   });
 
-  for (final (name, layout) in [('the default', ButtonLayout.defaults), ('six in a row', _custom), ('two rows', _twoRows)]) {
+  for (final (name, layout) in [
+    ('the default', ButtonLayout.defaults),
+    ('six in a row', _custom),
+    ('two rows', _twoRows),
+    ('two rows above only', _layout(top: _twoRows.top)),
+  ]) {
     testWidgets('$name: nothing jumps on the way in or out', (tester) async {
       await _remote(tester, layout: layout);
       final plain = await _shot(tester);

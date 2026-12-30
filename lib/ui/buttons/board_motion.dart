@@ -57,6 +57,7 @@ abstract final class BoardMotion {
   static const resetPopDelay = 0.120;
   static const exitScale = 0.3;
   static const enterScale = 0.4;
+  static const moreRowsPopDelay = 0.080;
   static const addStep = 0.060;
   static const addSteps = 3;
   static const swapDelay = 0.060;
@@ -102,6 +103,10 @@ abstract final class BoardMotion {
   static const edgeZone = 72.0;
   static const edgeDelay = 0.200;
   static const edgeSpeed = 480.0;
+
+  /// How far toward an edge a button picked up beside it has to go before the
+  /// page follows.
+  static const edgeStart = 24.0;
 
   // Hold menu and message
   static const holdRiseAfter = Duration(milliseconds: 150);
