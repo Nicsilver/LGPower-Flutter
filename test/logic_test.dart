@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
+import 'logic/button_actions.dart' as button_actions;
 import 'logic/conn_report.dart' as conn_report;
 import 'logic/contact_mail.dart' as contact_mail;
 import 'logic/core.dart' as core;
@@ -26,6 +27,7 @@ import 'logic/theme.dart' as theme;
 import 'logic/tip_service.dart' as tip_service;
 
 void main() {
+  group('button_actions', button_actions.main);
   group('conn_report', conn_report.main);
   group('contact_mail', contact_mail.main);
   group('core', core.main);
