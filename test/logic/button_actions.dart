@@ -64,6 +64,15 @@ void main() {
     expect(_find('picture_mode:gone'), isNull);
   });
 
+  test('a number is written out under its button and read out as the digit', () {
+    final words = 'Zero One Two Three Four Five Six Seven Eight Nine'.split(' ');
+    for (var i = 0; i < 10; i++) {
+      final digit = _find('digit_$i')!;
+      expect((digit.label, digit.description, digit.spoken), (words[i], '$i', '$i'));
+    }
+    expect(_find('dash')?.label, 'Dash');
+  });
+
   test('only the four and the arrows have a hold', () {
     expect(
       [for (final a in ButtonActions.fixed) if (a.hold != null) a.id],

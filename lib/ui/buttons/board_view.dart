@@ -879,7 +879,7 @@ class _Actions extends StatelessWidget {
           if (!cell.exiting)
             node(
               Rect.fromCircle(center: Offset(cell.x.target, cell.y.target), radius: cell.size.target / 2),
-              label: '${cell.found.action.name}, '
+              label: '${cell.found.action.spoken}, '
                   '${_area(cell.pos.zone, cell.pos.row, rowCount(cell.pos.zone))}'
                   '${cell.pos.zone == Zone.dial ? '' : ', ${cell.pos.index + 1} of ${inRow(cell.pos.zone, cell.pos.row)}'}',
               onTap: () => board.openSwap(cell.button.key),

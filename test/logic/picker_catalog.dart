@@ -52,6 +52,9 @@ void main() {
     expect(searchButtons(entries, 'internet').single.alias, 'internet');
     expect(searchButtons(entries, 'two').single.entry.id, 'digit_2');
     expect(searchButtons(entries, 'two').single.alias, 'two');
+    expect(ids('2').first, 'digit_2');
+    final two = entries.firstWhere((e) => e.id == 'digit_2');
+    expect((two.name, two.tile, two.called), ('2', '2', 'Two'));
     expect(ids('tv guide'), ['guide']);
     expect(ids('PlayStation'), ['input:HDMI_1']);
     expect(ids('captions'), ['subtitles']);

@@ -752,6 +752,35 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a number has its name under it, and is read out once', (tester) async {
+    final semantics = tester.ensureSemantics();
+    await _remote(
+      tester,
+      layout: _layout(
+        top: [
+          ['power', 'touchpad', 'digit_2', 'play_pause'],
+        ],
+        dial: ['digit_7', 'mute', 'input', 'back', 'media', 'menu'],
+      ),
+    );
+    for (final word in ['Two', 'Seven']) {
+      expect(find.text(word), findsOneWidget);
+      expect(find.bySemanticsLabel(word), findsNothing);
+    }
+    expect(find.bySemanticsLabel('2'), findsOneWidget);
+    final under = tester.getCenter(find.text('Two'));
+    expect(under.dy, moreOrLessEquals(tester.getCenter(find.text('Power')).dy, epsilon: 0.6));
+
+    await _openEditor(tester);
+    expect(tester.getCenter(find.text('Two').last), offsetMoreOrLessEquals(under, epsilon: 0.6));
+    await tester.tapAt(_badge(tester, 'digit_2'));
+    await _run(tester);
+    expect(find.text('Two removed'), findsOneWidget);
+    await _done(tester);
+    semantics.dispose();
+    await unmount(tester);
+  });
+
   testWidgets('the app shortcuts give way to one plain row in the middle of their space', (tester) async {
     for (final count in [1, 4]) {
       await _remote(tester, shortcuts: [for (var i = 0; i < count; i++) TvApp('app$i', 'App $i')]);

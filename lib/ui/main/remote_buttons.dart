@@ -337,6 +337,7 @@ class RemoteButtons {
         labelTopMargin: labelGap,
         labelOneLine: oneLine,
         labelWidth: labelWidth,
+        labelIsRead: action.group != ActionGroup.numbers,
         semanticLabel: action.description,
         holdRise: edit != null && riseOnHold,
         onTap: found.unknown ? null : _ifLive(() => action.tap(actions)),
@@ -445,7 +446,8 @@ Widget buttonIcon(
       // A digit or the dash is the whole button, so it fills the disc; the disc
       // does not grow with the text size, so neither does it
       return action.group == ActionGroup.numbers
-          ? word(text, fontSize: size * 0.44, scaler: TextScaler.noScaling)
+          // The button's own label says it
+          ? ExcludeSemantics(child: word(text, fontSize: size * 0.44, scaler: TextScaler.noScaling))
           : word(text);
     case BlankActionIcon():
       return const SizedBox.shrink();

@@ -176,7 +176,7 @@ class PickerModel {
     }
     final takeBack = current.onUndo;
     note.value = PickerNote(
-      '${entry.name} is on your remote',
+      '${entry.called} is on your remote',
       entry: entry,
       undo: takeBack == null
           ? null

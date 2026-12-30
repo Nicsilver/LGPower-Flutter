@@ -117,6 +117,9 @@ class RemoteAction {
   /// What a screen reader says for it.
   final String description;
 
+  /// The same where [name] would do for it: a number by its digit.
+  String get spoken => group == ActionGroup.numbers ? description : name;
+
   /// An ARGB fill of its own in place of the theme's button colour.
   final int? fill;
   final Set<Need> needs;
@@ -139,6 +142,7 @@ abstract final class ButtonActions {
   static const picturePrefix = 'picture_mode:';
 
   static const _red = 0xFFE53935;
+  static const _digits = ['Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
 
   /// The actions every TV has; apps, inputs and modes come on top, by id.
   static final List<RemoteAction> fixed = List.unmodifiable([
@@ -253,7 +257,8 @@ abstract final class ButtonActions {
     ),
     _key('subtitles', 'Subtitles', ActionGroup.watch, const SvgActionIcon('ic_subtitles'), 'CC', short: 'Subs'),
     // Numbers
-    for (var i = 0; i < 10; i++) _key('digit_$i', '$i', ActionGroup.numbers, WordActionIcon('$i'), '$i', label: ''),
+    for (final (i, word) in _digits.indexed)
+      _key('digit_$i', word, ActionGroup.numbers, WordActionIcon('$i'), '$i', description: '$i'),
     _key('dash', 'Dash', ActionGroup.numbers, const WordActionIcon('–'), 'DASH'),
     // Playback
     RemoteAction(

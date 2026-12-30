@@ -25,12 +25,13 @@ enum PickerGroup {
   final String title;
 }
 
-/// One thing on the page. [name] is what a screen reader, a search result and
-/// the message call it, [tile] what its tile says, [also] other words people
-/// look for it by.
+/// One thing on the page. [name] is what a screen reader and a search result
+/// call it, [tile] what its tile says, [also] other words people look for it by.
+/// [called] is its name on the remote, where the list has another.
 class PickerEntry {
-  const PickerEntry(this.id, this.group, this.name, {String? tile, this.sub, this.also = const []})
-    : tile = tile ?? name;
+  const PickerEntry(this.id, this.group, this.name, {String? tile, this.sub, this.also = const [], String? called})
+    : tile = tile ?? name,
+      called = called ?? name;
 
   final String id;
   final PickerGroup group;
@@ -38,6 +39,7 @@ class PickerEntry {
   final String tile;
   final String? sub;
   final List<String> also;
+  final String called;
 }
 
 /// Everything a button can be, per section.
@@ -82,8 +84,6 @@ abstract final class PickerCatalog {
   };
 
   static const _names = {'dash': 'Dash', 'channel_list': 'Channels', 'forward': 'Forward'};
-
-  static const _digitWords = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine'];
 
   static const _also = <String, List<String>>{
     'power': ['on off', 'standby', 'turn off', 'turn on'],
@@ -131,15 +131,18 @@ abstract final class PickerCatalog {
 
   static PickerEntry _fixed(PickerGroup group, String id) {
     final action = ButtonActions.fixed.firstWhere((a) => a.id == id);
-    final name = _names[id] ?? action.name;
     final digit = id.startsWith('digit_') ? int.tryParse(id.substring(6)) : null;
-    return PickerEntry(
-      id,
-      group,
-      name,
-      tile: _tiles[id] ?? name,
-      also: digit != null ? [_digitWords[digit], 'number $digit'] : _also[id] ?? const [],
-    );
+    if (digit != null) {
+      return PickerEntry(
+        id,
+        group,
+        '$digit',
+        also: [action.name.toLowerCase(), 'number $digit'],
+        called: action.name,
+      );
+    }
+    final name = _names[id] ?? action.name;
+    return PickerEntry(id, group, name, tile: _tiles[id] ?? name, also: _also[id] ?? const []);
   }
 
   /// The whole list, in the order a search shows equal matches. [apps] are id

@@ -25,6 +25,7 @@ class CircleButton extends StatelessWidget {
     this.circleKey,
     this.labelOneLine = false,
     this.labelWidth,
+    this.labelIsRead = true,
     this.circleBuilder,
     this.onHeld,
     this.holdRise = false,
@@ -42,6 +43,9 @@ class CircleButton extends StatelessWidget {
   /// Lets a one-line label be this wide without making the whole control wider
   /// than the circle.
   final double? labelWidth;
+
+  /// False where [semanticLabel] says the same thing already.
+  final bool labelIsRead;
 
   /// Replaces the tap handling around the circle, for a button that answers to
   /// the finger itself.
@@ -85,11 +89,14 @@ class CircleButton extends StatelessWidget {
         );
     if (label == null) return circle;
     final oneLine = labelOneLine || labelWidth != null;
-    final text = Text(
-      label!,
-      maxLines: oneLine ? 1 : null,
-      overflow: oneLine ? TextOverflow.ellipsis : null,
-      style: TextStyle(fontSize: labelFontSize, color: labelColor),
+    final text = ExcludeSemantics(
+      excluding: !labelIsRead,
+      child: Text(
+        label!,
+        maxLines: oneLine ? 1 : null,
+        overflow: oneLine ? TextOverflow.ellipsis : null,
+        style: TextStyle(fontSize: labelFontSize, color: labelColor),
+      ),
     );
     return Column(
       mainAxisSize: MainAxisSize.min,
