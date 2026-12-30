@@ -36,8 +36,8 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
-    Release(69, '1.46.0', '2026-12-30', [
-      'New: make the remote your own. Swap, add, remove and drag buttons, also numbers and TV apps, and every TV can have its own. Turn on Edit buttons under Settings > Advanced > Experimental features',
+    Release(70, '1.46.0', '2026-12-30', [
+      'New: make the remote your own. Swap, add, remove and drag buttons, also numbers and TV apps, and every TV can have its own. Turn on Edit buttons under Settings > Advanced > Experimental features. Hold a button to start',
       'Remote layouts are now for everyone, under Settings > Appearance',
     ]),
     Release(68, '1.45.2', '2026-12-30', [
