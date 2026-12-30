@@ -142,7 +142,7 @@ void main() {
     });
   });
 
-  testWidgets('layouts are under Appearance, and nothing is experimental yet', (tester) async {
+  testWidgets('layouts are under Appearance, and editing buttons is experimental, off at first', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final (prefs, client, controller) = await _harness();
     // An address is what makes a saved TV out of a fresh install
@@ -150,13 +150,24 @@ void main() {
     await tester.pumpWidget(_app(client, controller));
     await tester.pump();
 
-    expect(find.text('Experimental features'), findsNothing);
+    // Without a remote underneath there is nothing to edit from here
+    expect(find.text('Edit remote'), findsNothing);
+    await tester.ensureVisible(find.text('Experimental features'));
+    await tester.pump();
+    await tester.tap(find.text('Experimental features'));
+    await tester.pumpAndSettle();
+    expect(find.text('Edit buttons'), findsOneWidget);
+    expect(prefs.getBool('edit_buttons'), isNull);
+    await tester.tap(find.text('Edit buttons'));
+    await tester.pumpAndSettle();
+    expect(prefs.getBool('edit_buttons'), isTrue);
+    Navigator.of(tester.element(find.text('Edit buttons'))).pop();
+    await tester.pumpAndSettle();
     await tester.ensureVisible(find.text('Remote layouts'));
     await tester.pump();
     await tester.tap(find.text('Remote layouts'));
     await tester.pumpAndSettle();
     expect(find.text('${TvStore.activeName(prefs)} layout'), findsOneWidget);
-    expect(prefs.getBool('edit_buttons'), isNull);
   });
 
   testWidgets('Keep screen on: cancelling the warning flips the switch back, accepting writes the pref', (
