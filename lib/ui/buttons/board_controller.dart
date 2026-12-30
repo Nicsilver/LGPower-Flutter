@@ -40,6 +40,9 @@ abstract class BoardHost {
   /// The room the line under "More rows" takes.
   double get warningHeight;
 
+  /// Stores [layout] as soon as it is so, without touching the remote.
+  void persist(ButtonLayout layout);
+
   /// Saves [layout] and draws the real remote with it.
   void save(ButtonLayout layout);
 
@@ -119,7 +122,7 @@ class BoardController extends ChangeNotifier {
     required bool editing,
     double veilFrom = 0,
   }) : original = entry,
-       layout = entry,
+       _layout = entry,
        mode = editing ? BoardMode.edit : BoardMode.change {
     _ticker = vsync.createTicker(_tick);
     real = host.places(entry);
@@ -142,7 +145,16 @@ class BoardController extends ChangeNotifier {
   /// The layout when the board opened, for Cancel.
   final ButtonLayout original;
 
-  ButtonLayout layout;
+  ButtonLayout _layout;
+  ButtonLayout get layout => _layout;
+
+  // Kept at once, so an app closed mid-edit loses nothing
+  set layout(ButtonLayout next) {
+    if (identical(next, _layout)) return;
+    _layout = next;
+    host.persist(next);
+  }
+
   bool moreRows = false;
   BoardMode mode;
 

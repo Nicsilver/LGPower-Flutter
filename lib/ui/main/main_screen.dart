@@ -60,24 +60,9 @@ import 'whats_new.dart';
 /// keys.
 enum _SlideRow { none, colors, media }
 
-/// What a hold offers first, as far as it is not on the remote already.
-const _suggestions = [
-  'guide',
-  'info',
-  'live_tv',
-  'subtitles',
-  'channel_up',
-  'channel_down',
-  'exit',
-  'mute',
-  'keyboard',
-  'numpad',
-  'channel_list',
-  'picture',
-  'sound',
-  'volume_up',
-  'volume_down',
-];
+/// What a hold offers first, then the TV's app shortcuts; the first four not on
+/// the remote already. The same list as the Android app's.
+const _suggestions = ['guide', 'info', 'live_tv', 'subtitles', 'channel_up', 'channel_down', 'exit'];
 
 /// The main remote screen (port spec `port-spec-main-ui.md`): scaffold, main
 /// column, header overlay, numpad page swap and colour/media-row swap.
@@ -809,6 +794,8 @@ class _MainScreenState extends State<MainScreen>
         suggestions: [
           for (final id in _suggestions)
             if (!onRemote.contains(id)) ?ButtonActions.find(id, hasIr: _hasIrEmitter),
+          for (final app in _controller.shortcuts)
+            if (!onRemote.contains('${ButtonActions.appPrefix}${app.id}')) ButtonActions.app(app.id, app.title),
         ].take(4).toList(),
         look: _look(AppTheme.of(context)),
         reduceMotion: _reduceMotion,
@@ -816,7 +803,9 @@ class _MainScreenState extends State<MainScreen>
             ? null
             : (picked) {
                 close();
-                final next = menu.layout.replace(menu.pos, picked.id);
+                // An app is stored with its title, to be named by before the TV is asked
+                final title = picked.id.startsWith(ButtonActions.appPrefix) ? picked.name : null;
+                final next = menu.layout.replace(menu.pos, picked.id, title);
                 _change(next);
                 _say('${picked.name} is here now', menu.layout);
               },
@@ -1733,6 +1722,13 @@ class _BoardHost implements BoardHost {
   double get warningHeight {
     final width = _screen._spec!.width - 48;
     return _screen._measure(moreRowsWarning, 14, width, null).height + 4;
+  }
+
+  @override
+  void persist(ButtonLayout layout) {
+    final prefs = _screen._controller.prefs;
+    final tv = TvStore.activeId(prefs);
+    if (tv != null) ButtonStore.save(prefs, tv, layout);
   }
 
   @override

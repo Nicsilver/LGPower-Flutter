@@ -376,7 +376,8 @@ void main() {
     expect(board.dragged, isNull);
     expect(board.layout.bottom.single, ['screen_off', 'picture', 'keyboard', 'numpad', 'colors', 'sound']);
     expect(board.layout.top.single, ['power', 'touchpad', 'play_pause']);
-    expect(_saved(prefs, tv), ButtonLayout.defaults, reason: 'nothing is saved before Done');
+    expect(_saved(prefs, tv).bottom.single[2], 'keyboard', reason: 'saved on the drop');
+    expect(find.byType(BoardSurface), findsOneWidget);
     expect(ticks, containsAll(<Object?>['HapticFeedbackType.mediumImpact', 'HapticFeedbackType.selectionClick']));
     expect(ticks.last, 'HapticFeedbackType.lightImpact');
     await _done(tester);
