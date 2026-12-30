@@ -525,6 +525,129 @@ void main() {
     await unmount(tester);
   });
 
+  testWidgets('a thrown drop carries on, can be caught, and both of a long trade arrive together', (tester) async {
+    await _remote(tester, layout: _custom);
+    await _openEditor(tester);
+    final board = _board(tester);
+
+    // Still moving as it is let go
+    final keyboard = _cell(tester, 'keyboard');
+    final from = _at(tester, 'keyboard');
+    var gesture = await tester.startGesture(from);
+    for (var i = 1; i <= 12; i++) {
+      await gesture.moveTo(from + Offset(0, i * 12), timeStamp: _frame * i);
+      await tester.pump(_frame);
+    }
+    final released = keyboard.center;
+    await gesture.up();
+    await tester.pump(_frame);
+    await tester.pump(_frame);
+    expect(keyboard.center.dy, greaterThan(released.dy), reason: 'it goes on before it turns for home');
+
+    // Caught on the way, it does not jump
+    final flying = _onScreen(tester, keyboard.center);
+    gesture = await tester.startGesture(flying);
+    await gesture.moveTo(flying + const Offset(0, 9));
+    expect((_onScreen(tester, keyboard.center) - flying).distance, lessThan(1));
+    expect(board.dragged, keyboard);
+    await gesture.up();
+    await _run(tester);
+
+    // Onto the full bottom row from the top one, which sends the partner far
+    // further than 250
+    final sound = _cell(tester, 'sound');
+    final guide = _cell(tester, 'guide');
+    final trade = await _drag(tester, _at(tester, 'guide'), _at(tester, 'sound') + const Offset(16, 24), lift: false);
+    await trade.up();
+    double left(BoardCell cell) => (cell.center - Offset(cell.x.target, cell.y.target)).distance;
+    final way = {for (final cell in [sound, guide]) cell: left(cell)};
+    expect(way[sound], greaterThan(250));
+    final arrived = <BoardCell, int>{};
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(_frame);
+      // Each counts as there with a tenth of its own way left
+      for (final cell in [sound, guide]) {
+        if (left(cell) <= way[cell]! / 10) arrived.putIfAbsent(cell, () => i);
+      }
+    }
+    expect(board.layout.bottom.single[4], 'guide');
+    expect((arrived[sound]! - arrived[guide]!).abs() * 16, lessThanOrEqualTo(50));
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('a back swipe held halfway and let go leaves everything where it was', (tester) async {
+    Future<void> swipe(String method, [double progress = 0]) async {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        SystemChannels.backGesture.name,
+        SystemChannels.backGesture.codec.encodeMethodCall(
+          MethodCall(
+            method,
+            method == 'cancelBackGesture'
+                ? null
+                : {'touchOffset': <double>[0, 300], 'progress': progress, 'swipeEdge': 0},
+          ),
+        ),
+        (_) {},
+      );
+      await _run(tester, 100);
+    }
+
+    await _remote(tester);
+    await tester.longPress(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Keyboard'));
+    await _run(tester, 600);
+    final menu = tester.getRect(find.text('Edit whole remote'));
+    await swipe('startBackGesture');
+    await swipe('updateBackGestureProgress', 0.5);
+    expect(tester.getRect(find.text('Edit whole remote')).width, lessThan(menu.width));
+    await swipe('cancelBackGesture');
+    await _run(tester, 500);
+    expect((tester.getRect(find.text('Edit whole remote')).center - menu.center).distance, lessThan(0.5));
+    await swipe('startBackGesture');
+    await swipe('commitBackGesture');
+    await _run(tester, 500);
+    expect(find.byType(HoldMenu), findsNothing);
+
+    await _openEditor(tester);
+    final board = _board(tester);
+    final places = [for (final c in board.cells.values) c.center];
+    final veil = board.veilLevel.value;
+    await swipe('startBackGesture');
+    await swipe('updateBackGestureProgress', 0.6);
+    expect(board.veilLevel.value, lessThan(veil));
+    expect(board.cells.values.every((c) => c.angle.abs() < 0.02), isTrue);
+    expect([for (final c in board.cells.values) c.center], places);
+    await swipe('cancelBackGesture');
+    await _run(tester, 500);
+    expect(board.veilLevel.value, closeTo(veil, 0.01));
+    expect(board.editing, isTrue);
+    await swipe('startBackGesture');
+    await swipe('commitBackGesture');
+    await _run(tester, 700);
+    await settle(tester);
+    expect(_editorIsOpen, isFalse);
+    await unmount(tester);
+  });
+
+  testWidgets('editing from the hold menu of a scrolled remote keeps the scroll position', (tester) async {
+    await _remote(tester, size: const Size(360, 640), textScale: 1.5);
+    final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).first).controller!;
+    expect(scroll.position.maxScrollExtent, greaterThan(20));
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    final was = scroll.offset;
+    final keyboardAt = find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Screen Off');
+    await tester.longPress(keyboardAt);
+    await _run(tester, 500);
+    await tester.tap(find.text('Edit whole remote'));
+    await tester.pump(const Duration(milliseconds: 130));
+    await _run(tester, 900);
+    expect(_board(tester).editing, isTrue);
+    expect(scroll.offset, was);
+    await _done(tester);
+    await unmount(tester);
+  });
+
   testWidgets('minus, Undo, and a second tap on the same spot takes only what was aimed at', (tester) async {
     final (_, prefs, tv) = await _remote(tester);
     await _openEditor(tester);

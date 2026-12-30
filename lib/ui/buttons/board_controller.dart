@@ -453,6 +453,14 @@ class BoardController extends ChangeNotifier {
         if (spot.button.id.isNotEmpty) spot.button.key,
     };
 
+    // A dropped button and its partner share a spring, so they arrive together
+    // however far each of them has to go
+    final long = next.spots.any(
+      (s) =>
+          landing.containsKey(s.button.key) &&
+          (s.center - (cells[s.button.key]?.center ?? s.center)).distance > BoardMotion.longTrip,
+    );
+
     for (final spot in next.spots) {
       if (spot.button.id.isEmpty) continue;
       final key = spot.button.key;
@@ -522,7 +530,7 @@ class BoardController extends ChangeNotifier {
         if (!held) {
           final land = landing[key];
           if (land != null) {
-            final spring = (spot.center - from).distance > BoardMotion.longTrip ? BoardMotion.page : land.$1;
+            final spring = long ? BoardMotion.page : land.$1;
             cell.x.spring(spot.center.dx, spring, now, velocity: land.$2.dx);
             cell.y.spring(spot.center.dy, spring, now, velocity: land.$2.dy);
           } else {
