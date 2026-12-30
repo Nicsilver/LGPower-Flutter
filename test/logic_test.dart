@@ -23,6 +23,7 @@ import 'logic/level_follow.dart' as level_follow;
 import 'logic/level_writes.dart' as level_writes;
 import 'logic/mac.dart' as mac;
 import 'logic/now_playing.dart' as now_playing;
+import 'logic/picker_catalog.dart' as picker_catalog;
 import 'logic/play_toggle.dart' as play_toggle;
 import 'logic/test_log.dart' as test_log;
 import 'logic/theme.dart' as theme;
@@ -46,6 +47,7 @@ void main() {
   group('level_writes', level_writes.main);
   group('mac', mac.main);
   group('now_playing', now_playing.main);
+  group('picker_catalog', picker_catalog.main);
   group('play_toggle', play_toggle.main);
   group('test_log', test_log.main);
   group('theme', theme.main);
