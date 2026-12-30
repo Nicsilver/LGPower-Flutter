@@ -40,16 +40,19 @@ abstract final class BoardMotion {
 
   /// The board is swapped for the rebuilt remote by now even if a spring is
   /// still settling.
-  static const leaveMax = 0.350;
+  static const leaveMax = 0.420;
 
   // Wiggle
   static const wiggleAngle = 2.0 * math.pi / 180;
   static const wiggleLift = 0.6;
   static const idle = Duration(seconds: 30);
 
-  /// Wiggle alone repaints at most this often, which is every other frame at
-  /// 120 Hz.
-  static const wiggleFrame = 0.0125;
+  /// How long the clock rests between two frames while nothing but the wiggle
+  /// runs: every other frame at 120 Hz, every frame at 60.
+  static const wiggleRest = Duration(milliseconds: 10);
+
+  /// Between a row and its plus, where the margin has the room.
+  static const plusGap = 10.0;
 
   // Changes
   static const closeUpDelay = 0.040;
@@ -58,13 +61,26 @@ abstract final class BoardMotion {
   static const exitScale = 0.3;
   static const enterScale = 0.4;
   static const moreRowsPopDelay = 0.080;
+
+  /// The page has to be laid out taller before it can scroll along.
+  static const moreRowsDelay = 0.020;
   static const addStep = 0.060;
   static const addSteps = 3;
   static const swapDelay = 0.060;
   static const swapIconScale = 0.6;
 
-  /// How long after the list page starts to leave that 60% of it is gone.
-  static const pageMostlyGone = 0.095;
+  /// How long after the list page starts to leave its top edge is about to pass
+  /// [share] of the screen, so a change low on the remote is not played while
+  /// the page still covers it.
+  static double pagePast(double share) {
+    final leaving = SpringSimulation(page, 0, 1, 0);
+    final to = share.clamp(0.65, 0.92);
+    var t = 0.0;
+    while (leaving.x(t) < to) {
+      t += 0.005;
+    }
+    return t - 0.030;
+  }
 
   /// A minus whose button moved more than [guardMove] in the last [guardTime]
   /// ignores taps, so a row closing up does not lose a second button.
@@ -79,6 +95,7 @@ abstract final class BoardMotion {
   /// picked the button up.
   static const tapWithin = Duration(milliseconds: 450);
   static const press = 0.94;
+  static const pressMark = 0.82;
   static const lift = 1.12;
   static const rise = 12.0;
 
@@ -89,6 +106,9 @@ abstract final class BoardMotion {
   static const tradeEnter = 6.0;
   static const tradeLeave = 16.0;
   static const tradeDwell = 0.080;
+
+  /// Faster than this a button is on its way past, not aimed at.
+  static const tradeFast = 250.0;
   static const placeEnter = 34.0;
   static const placeLeave = 44.0;
   static const outsideDwell = 0.150;
@@ -98,6 +118,7 @@ abstract final class BoardMotion {
   static const landSpeedMax = 3000.0;
   static const wiggleBack = 0.150;
   static const tradeScale = 0.88;
+  static const tradeNameDelay = 0.160;
 
   // Edge scrolling
   static const edgeZone = 72.0;
@@ -122,17 +143,24 @@ abstract final class BoardMotion {
 /// One animated number. A new target carries the position and speed over, so
 /// anything can be interrupted.
 class Anim {
-  Anim(this.value, {this.precision = 0.5}) : target = value;
+  Anim(this.value, {this.precision = 0.1}) : target = value, _goal = value;
 
-  Anim.scale(double value) : this(value, precision: 0.002);
+  Anim.scale(double value) : this(value, precision: 0.001);
   Anim.alpha(double value) : this(value, precision: 0.004);
 
-  /// Where it stops: 0.5 px, 0.002 of a scale, 0.004 of an alpha.
+  /// How near it stops and snaps. Half a pixel here is one and a half on the
+  /// screen, seen as a small hop at the end of every slide.
   final double precision;
 
   double value;
+
+  /// Where it ends up once everything asked for has run.
   double target;
   double _velocity = 0;
+
+  // Where the motion running now is heading, which is not [target] while another
+  // one waits its turn
+  double _goal;
 
   SpringSimulation? _spring;
   double _start = 0;
@@ -148,7 +176,7 @@ class Anim {
   double get velocity => _velocity;
 
   void jump(double to) {
-    value = target = to;
+    value = target = _goal = to;
     _velocity = 0;
     _spring = null;
     _fading = false;
@@ -156,17 +184,16 @@ class Anim {
   }
 
   void spring(double to, SpringDescription spring, double now, {double delay = 0, double? velocity}) {
+    target = to;
     if (delay > 0) {
       _next = (now + delay, spring, to, velocity);
-      target = to;
       return;
     }
     _next = null;
-    if (velocity == null && !_fading && target == to) {
-      // Already on the way there, or there
-      if (_spring != null || (value - to).abs() < precision) return;
+    if (velocity == null && !_fading) {
+      if (_spring != null ? _goal == to : (value - to).abs() < precision) return;
     }
-    target = to;
+    _goal = to;
     _fading = false;
     _start = now;
     _spring = SpringSimulation(
@@ -181,14 +208,14 @@ class Anim {
 
   /// A decelerating tween, used for all alpha and for the press.
   void fade(double to, double now, {double length = BoardMotion.fade, double delay = 0}) {
+    target = to;
     if (delay > 0) {
       _next = (now + delay, null, to, length);
-      target = to;
       return;
     }
     _next = null;
-    if (target == to && (_fading || (_spring == null && value == to))) return;
-    target = to;
+    if (_fading ? _goal == to : _spring == null && value == to) return;
+    _goal = to;
     _spring = null;
     _velocity = 0;
     _from = value;
@@ -200,13 +227,8 @@ class Anim {
   void step(double now) {
     final next = _next;
     if (next != null && now >= next.$1) {
-      _next = null;
       final (at, spring, to, extra) = next;
-      // Not "already there": the target was noted when the wait began
-      target = double.nan;
-      spring != null
-          ? this.spring(to, spring, at, velocity: extra ?? _velocity)
-          : fade(to, at, length: extra!);
+      spring != null ? this.spring(to, spring, at, velocity: extra) : fade(to, at, length: extra!);
     }
     final spring = _spring;
     if (spring != null) {
@@ -214,15 +236,15 @@ class Anim {
       value = spring.x(t);
       _velocity = spring.dx(t);
       if (spring.isDone(t)) {
-        value = target;
+        value = _goal;
         _velocity = 0;
         _spring = null;
       }
     } else if (_fading) {
       final t = _length <= 0 ? 1.0 : ((now - _start) / _length).clamp(0.0, 1.0);
-      value = _from + (target - _from) * Curves.decelerate.transform(t);
+      value = _from + (_goal - _from) * Curves.decelerate.transform(t);
       if (t >= 1) {
-        value = target;
+        value = _goal;
         _fading = false;
       }
     }

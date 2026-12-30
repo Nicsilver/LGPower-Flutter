@@ -150,10 +150,16 @@ class _MainScreenState extends State<MainScreen>
   // while either changes it
   BoardController? _board;
   late final _boardHost = _BoardHost(this);
+
+  /// Whose layout the board has: a TV switched to in Settings while it was still
+  /// on its way out keeps its own.
+  String? _boardTv;
   final _scroll = ScrollController();
   final _surfaceKey = GlobalKey();
   BoardSpec? _spec;
   late NameMeasure _measure;
+  final _measured = <(String, double, double, int?), Size>{};
+  Object? _measuredFor;
   final _note = ValueNotifier<UndoNote?>(null);
   String? _noteTv;
   final _menus = <_Menu>[];
@@ -616,7 +622,7 @@ class _MainScreenState extends State<MainScreen>
     await done.future;
   }
 
-  Future<void> _openEditor({double veilFrom = 0}) async {
+  Future<void> _openEditor() async {
     if (!mounted || !_canEdit || _tourRunning) return;
     if (_board?.editing ?? false) return;
     if (_touchpad.isLocked) _touchpad.exitTapped();
@@ -627,13 +633,14 @@ class _MainScreenState extends State<MainScreen>
       if (!mounted || (_board?.editing ?? false)) return;
     }
     _note.value = null;
-    _startBoard(editing: true, veilFrom: veilFrom);
+    _startBoard(editing: true);
   }
 
-  void _startBoard({required bool editing, double veilFrom = 0}) {
+  void _startBoard({required bool editing}) {
     if (_spec == null) return;
+    _boardTv = TvStore.activeId(_controller.prefs);
     final old = _board;
-    final board = BoardController(_boardHost, this, _controller.buttons, editing: editing, veilFrom: veilFrom);
+    final board = BoardController(_boardHost, this, _controller.buttons, editing: editing);
     setState(() => _board = board);
     if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
   }
@@ -735,9 +742,17 @@ class _MainScreenState extends State<MainScreen>
     double line(double sp) =>
         text('8', TextStyle(fontSize: sp, fontWeight: FontWeight.bold), double.infinity, 1).height;
 
-    _measure = (value, sp, maxWidth, maxLines) => text(value, TextStyle(fontSize: sp), maxWidth, maxLines);
+    // Asked again for every name on every build and every change of target
+    final textStyle = (base, scaler, bold == null, direction);
+    if (textStyle != _measuredFor || _measured.length > 1000) _measured.clear();
+    _measuredFor = textStyle;
+    _measure = (value, sp, maxWidth, maxLines) => _measured.putIfAbsent(
+      (value, sp, maxWidth, maxLines),
+      () => text(value, TextStyle(fontSize: sp), maxWidth, maxLines),
+    );
     final count = _controller.shortcuts.length;
     final rows = count <= 2 ? math.min(1, count) : 2;
+    final before = _spec;
     _spec = BoardSpec(
       width: constraints.maxWidth,
       height: constraints.maxHeight,
@@ -753,6 +768,9 @@ class _MainScreenState extends State<MainScreen>
       shortcutsHeight: rows == 0 ? 0 : rows * 52.0 + (rows - 1) * 8,
       pillLabelHeight: line(15),
     );
+    if (before != null && before != _spec && _board != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _board?.resized() : null);
+    }
   }
 
   static const _noShift = kAlwaysDismissedAnimation;
@@ -816,9 +834,8 @@ class _MainScreenState extends State<MainScreen>
                 _swapFromList(menu.layout, menu.pos, menu.button.id);
               },
         onEdit: () {
-          final veil = menu.key.currentState?.veil ?? 0;
-          setState(() => _menus.remove(menu));
-          unawaited(_openEditor(veilFrom: veil));
+          close();
+          unawaited(_openEditor());
         },
         onRemove: power
             ? null
@@ -847,8 +864,9 @@ class _MainScreenState extends State<MainScreen>
         },
         onClosing: () {
           if (identical(next, before) || !mounted) return;
-          // The swap plays once most of the list is out of the way
-          _change(next, popDelay: BoardMotion.pageMostlyGone);
+          // The swap plays once the list has uncovered the button
+          final y = (_places(next).at(pos)?.center.dy ?? 0) - (_scroll.hasClients ? _scroll.offset : 0);
+          _change(next, popDelay: BoardMotion.pagePast(y / _spec!.height));
           final picked = next.at(pos);
           if (picked != null) _say('${_resolve(_finder(next), picked).action.name} is here now', before);
         },
@@ -1214,7 +1232,9 @@ class _MainScreenState extends State<MainScreen>
               backgroundColor: theme.windowBg,
               // A layout fills the height it gets, so the phone's keyboard would
               // rearrange it behind the sheet that is being typed in
-              resizeToAvoidBottomInset: _layout == RemoteLayout.full,
+              // The button list's search types over it too, and closes with the
+              // keyboard still up
+              resizeToAvoidBottomInset: _layout == RemoteLayout.full && !_canEdit,
               body: body,
             ),
             child: SafeArea(
@@ -1296,6 +1316,7 @@ class _MainScreenState extends State<MainScreen>
         // with it
         final layout = board != null && board.mode != BoardMode.done ? board.original : _controller.buttons;
         final buttons = _remoteButtons(theme, dims, layout);
+        final look = _look(theme);
         Widget padded(Widget child) =>
             Padding(padding: EdgeInsets.symmetric(horizontal: dims.mainPadH), child: child);
         return FillViewportPage(
@@ -1309,8 +1330,9 @@ class _MainScreenState extends State<MainScreen>
                   builder: (context, _) => BoardSurface(
                     key: _surfaceKey,
                     board: board,
-                    look: _look(theme),
+                    look: look,
                     hasShortcuts: _controller.shortcuts.isNotEmpty,
+                    margin: dims.mainPadH,
                     onEditShortcuts: () {
                       board.done();
                       unawaited(_openSettings(showShortcuts: true));
@@ -1719,6 +1741,9 @@ class _BoardHost implements BoardHost {
   );
 
   @override
+  double get menuVeil => _screen._menus.lastOrNull?.key.currentState?.veil ?? 0;
+
+  @override
   double get warningHeight {
     final width = _screen._spec!.width - 48;
     return _screen._measure(moreRowsWarning, 14, width, null).height + 4;
@@ -1727,12 +1752,13 @@ class _BoardHost implements BoardHost {
   @override
   void persist(ButtonLayout layout) {
     final prefs = _screen._controller.prefs;
-    final tv = TvStore.activeId(prefs);
+    final tv = _screen._boardTv;
     if (tv != null) ButtonStore.save(prefs, tv, layout);
   }
 
   @override
   void save(ButtonLayout layout) {
+    if (_screen._boardTv != TvStore.activeId(_screen._controller.prefs)) return persist(layout);
     if (!identical(layout, _screen._controller.buttons)) _screen._controller.changeButtons(layout);
   }
 

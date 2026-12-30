@@ -15,6 +15,7 @@ import 'package:lgpower/core/tv_store.dart';
 import 'package:lgpower/net/webos_client.dart';
 import 'package:lgpower/ui/buttons/board_controller.dart';
 import 'package:lgpower/ui/buttons/board_model.dart';
+import 'package:lgpower/ui/buttons/board_motion.dart';
 import 'package:lgpower/ui/buttons/board_view.dart';
 import 'package:lgpower/ui/buttons/hold_menu.dart';
 import 'package:lgpower/ui/buttons/slots.dart';
@@ -395,6 +396,7 @@ void main() {
     final guide = _at(tester, 'guide');
     var gesture = await _drag(tester, guide, _at(tester, 'sound') + const Offset(0, 12), lift: false);
     expect(board.target, isA<DropTrade>());
+    await _run(tester, 100);
     expect(_cell(tester, 'sound').trade.value, closeTo(1, 0.01));
     expect((_at(tester, 'sound') - _onScreen(tester, board.places.of(_cell(tester, 'sound').button.key)!.center)).distance, lessThan(1), reason: 'the partner waits for the drop');
     await gesture.up();
@@ -1022,6 +1024,232 @@ void main() {
     );
     await _done(tester);
     handle.dispose();
+    await unmount(tester);
+  });
+
+  test('a delayed target does not bend or end the motion before it', () {
+    final slide = Anim(0)..spring(100, BoardMotion.settle, 0);
+    slide.step(0.3);
+    slide.spring(300, BoardMotion.settle, 0.3, delay: 0.2);
+    expect(slide.target, 300);
+    for (var t = 0.3; t < 0.5; t += 0.008) {
+      slide.step(t);
+      expect(slide.value, lessThanOrEqualTo(100));
+    }
+    slide.step(1.5);
+    expect(slide.value, 300);
+
+    final name = Anim.alpha(1)..fade(0, 0);
+    name.fade(1, 0, delay: 0.2);
+    name.step(0.15);
+    expect(name.value, 0);
+    name.step(0.5);
+    expect(name.value, 1);
+  });
+
+  testWidgets('a row that opens and the one left behind move as one, and nothing overlaps', (tester) async {
+    await _remote(tester, layout: _layout(top: [
+      ['power', 'guide', 'keyboard', 'play_pause', 'digit_2'],
+    ]));
+    await _openEditor(tester);
+    final board = _board(tester);
+    final opening = [for (final id in ['power', 'guide', 'keyboard', 'play_pause', 'digit_2']) _cell(tester, id)];
+    final closing = [for (final id in ['screen_off', 'picture', 'colors', 'sound']) _cell(tester, id)];
+    final before = {for (final c in [...opening, ...closing]) c: (c.x.value, c.size.value)};
+    double share(BoardCell c) => (c.x.value - before[c]!.$1) / (c.x.target - before[c]!.$1);
+
+    final from = _at(tester, 'numpad');
+    final to = Offset.lerp(_at(tester, 'guide'), _at(tester, 'keyboard'), 0.5)! + const Offset(0, 12);
+    final gesture = await tester.startGesture(from);
+    var stamp = const Duration(milliseconds: 100);
+    for (var i = 1; i <= 60; i++) {
+      stamp += _frame;
+      await gesture.moveTo(Offset.lerp(from, to, i / 60)!, timeStamp: stamp);
+      await tester.pump(_frame);
+    }
+    for (var i = 0; i < 60; i++) {
+      await tester.pump(const Duration(milliseconds: 8));
+      for (final row in [opening, closing]) {
+        for (var j = 1; j < row.length; j++) {
+          final gap = row[j].x.value - row[j - 1].x.value - (row[j].size.value + row[j - 1].size.value) / 2;
+          expect(gap, greaterThan(4), reason: '${row[j].button.id} frame $i');
+        }
+      }
+      final shares = [for (final c in [...opening, ...closing]) share(c)];
+      if (shares.first >= 0.98) continue;
+      for (final s in shares) {
+        expect(s, closeTo(shares.first, 0.05));
+        expect(s, lessThanOrEqualTo(1));
+      }
+      final power = opening.first;
+      final size = (power.size.value - before[power]!.$2) / (power.size.target - before[power]!.$2);
+      expect(size, closeTo(shares.first, 0.05), reason: 'size and place together');
+    }
+    expect(board.target, const DropInRow(ButtonPos.top(2)));
+    expect(share(opening.first), closeTo(1, 0.02));
+    await gesture.up();
+    await _run(tester);
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('a drag on its way past the dial lights up none of its buttons', (tester) async {
+    await _remote(tester);
+    await _openEditor(tester);
+    final board = _board(tester);
+    final from = _at(tester, 'keyboard');
+    final to = _at(tester, 'numpad') + const Offset(0, 12);
+    final gesture = await tester.startGesture(from);
+    final seen = <DropTarget?>{};
+    var angle = _cell(tester, 'keyboard').angle;
+    var stamp = const Duration(milliseconds: 100);
+    // Some 600 a second, under the speed at which nothing is a target
+    for (var i = 1; i <= 100; i++) {
+      stamp += const Duration(milliseconds: 8);
+      await gesture.moveTo(Offset.lerp(from, to, i / 100)!, timeStamp: stamp);
+      await tester.pump(const Duration(milliseconds: 8));
+      seen.add(board.target);
+      // It comes upright in the hand rather than snapping
+      final now = _cell(tester, 'keyboard').angle;
+      expect((now - angle).abs(), lessThan(0.5 * math.pi / 180));
+      angle = now;
+    }
+    await _run(tester, 300);
+    expect(seen.whereType<DropTrade>(), isEmpty);
+    expect(board.target, isA<DropInRow>());
+    await gesture.up();
+    await _run(tester);
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('the editor takes over from the hold menu without a flash', (tester) async {
+    await _remote(tester);
+    await tester.longPress(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Keyboard'));
+    await _run(tester, 600);
+    await tester.tap(find.text('Edit whole remote'));
+    while (!_editorIsOpen) {
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    // The menu fades while the editor comes in, and the dial stays as dark as it was
+    expect(find.byType(HoldMenu), findsOneWidget);
+    for (var i = 0; i < 25; i++) {
+      final menu = tester.stateList<HoldMenuState>(find.byType(HoldMenu)).firstOrNull?.veil ?? 0;
+      final dark = 1 - (1 - menu) * (1 - _board(tester).veilLevel.value);
+      expect(dark, inInclusiveRange(0.52, 0.66), reason: 'frame $i');
+      await tester.pump(const Duration(milliseconds: 8));
+    }
+    expect(find.byType(HoldMenu), findsNothing);
+    await _run(tester, 800);
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('a slow tap still counts where the editor scrolls, and More rows stays under the finger', (tester) async {
+    await _remote(tester, size: const Size(360, 640));
+    await _openEditor(tester);
+    final board = _board(tester);
+    var gesture = await tester.startGesture(_badge(tester, 'mute'));
+    await _run(tester, 400);
+    await gesture.up(timeStamp: const Duration(milliseconds: 400));
+    await _run(tester);
+    expect(board.layout.dial[1], '');
+    gesture = await tester.startGesture(_at(tester, 'home'));
+    await _run(tester, 400);
+    await gesture.up(timeStamp: const Duration(milliseconds: 400));
+    await _run(tester, 500);
+    expect(find.text('Swap button'), findsOneWidget);
+    await tester.tap(find.byTooltip('Close'));
+    await _run(tester, 7000);
+
+    final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).first).controller!;
+    scroll.jumpTo(scroll.position.maxScrollExtent);
+    await _run(tester, 100);
+    for (final on in [true, false]) {
+      await tester.tap(find.text('More rows'));
+      var y = tester.getCenter(find.text('More rows')).dy;
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(_frame);
+        final now = tester.getCenter(find.text('More rows')).dy;
+        expect((now - y).abs(), lessThan(8), reason: '$on frame $i');
+        expect(now, inInclusiveRange(560, 640));
+        y = now;
+      }
+      expect(board.moreRows, on);
+    }
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('a second Power can go again, the last one cannot', (tester) async {
+    await _remote(tester);
+    await _openEditor(tester);
+    final board = _board(tester);
+    await tester.tapAt(_at(tester, 'keyboard'));
+    await settle(tester);
+    await tester.tap(find.text('Power'));
+    await tester.pump();
+    await _run(tester, 1200);
+    expect(_cell(tester, 'power').badge.value, 1);
+    await tester.tapAt(_badge(tester, 'power'));
+    await _run(tester);
+    expect(board.layout.top.single, ['touchpad', 'power', 'play_pause']);
+    expect(_cell(tester, 'power').badge.value, 0);
+    expect(board.remove(_cell(tester, 'power').button.key), isFalse);
+    await _done(tester);
+    await unmount(tester);
+  });
+
+  testWidgets('the wiggle draws every other frame of a fast screen, and none of the remote is read out under it', (
+    tester,
+  ) async {
+    final handle = tester.ensureSemantics();
+    await _remote(tester);
+    expect(find.semantics.byLabel(RegExp('^Volume Up')), findsOne);
+    await _openEditor(tester);
+    expect(find.semantics.byLabel(RegExp('^Volume Up')), findsNothing);
+    var drawn = 0;
+    _board(tester).frame.addListener(() => drawn++);
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(const Duration(microseconds: 8333));
+    }
+    expect(drawn, inInclusiveRange(50, 65));
+    await _done(tester);
+    handle.dispose();
+    await unmount(tester);
+  });
+
+  testWidgets('a screen that changes size takes the editor along', (tester) async {
+    await _remote(tester, layout: _custom);
+    await _openEditor(tester);
+    tester.view.physicalSize = const Size(600, 800);
+    await tester.pump();
+    await _run(tester, 100);
+    final board = _board(tester);
+    final places = {for (final c in board.cells.values) c.button.key: _onScreen(tester, c.center)};
+    await _done(tester);
+    final discs = _discs(tester);
+    for (final at in places.values) {
+      expect(discs.any((d) => (d.center - at).distance < 1), isTrue, reason: '$at');
+    }
+    await unmount(tester);
+  });
+
+  testWidgets('a TV switched to while the editor leaves keeps its own buttons', (tester) async {
+    final (prefs, tvs) = await savedTvs(['LG TV', 'Bedroom']);
+    ButtonStore.setEditingOn(prefs, true);
+    await pumpApp(tester, MainScreen(client: LayoutFakeClient(prefs), prefs: prefs), size: const Size(402, 874));
+    await settle(tester);
+    await _openEditor(tester);
+    await tester.tapAt(_badge(tester, 'picture'));
+    await _run(tester, 100);
+    await tester.tap(find.text('Done'));
+    await tester.pump(_frame);
+    TvStore.switchTo(prefs, tvs.last.id);
+    await _run(tester, 800);
+    expect(_editorIsOpen, isFalse);
+    expect(_saved(prefs, tvs.last.id).sameIds(ButtonLayout.defaults), isTrue);
+    expect(_saved(prefs, tvs.first.id).ids, isNot(contains('picture')));
     await unmount(tester);
   });
 }

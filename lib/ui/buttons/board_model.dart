@@ -84,6 +84,11 @@ class BoardCell {
   double angle = 0;
   double bob = 0;
 
+  /// The picture of it as last built, and what for: a new target rebuilds the
+  /// board in the middle of a drag, and must not rebuild thirty pictures.
+  Widget? built;
+  Object? builtFor;
+
   final faceKey = GlobalKey();
   final nameKey = GlobalKey();
   final face = Repaint();

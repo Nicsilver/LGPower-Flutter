@@ -40,6 +40,9 @@ abstract class BoardHost {
   /// The room the line under "More rows" takes.
   double get warningHeight;
 
+  /// How dark a closing hold menu still has the board under it.
+  double get menuVeil;
+
   /// Stores [layout] as soon as it is so, without touching the remote.
   void persist(ButtonLayout layout);
 
@@ -120,7 +123,6 @@ class BoardController extends ChangeNotifier {
     TickerProvider vsync,
     ButtonLayout entry, {
     required bool editing,
-    double veilFrom = 0,
   }) : original = entry,
        _layout = entry,
        mode = editing ? BoardMode.edit : BoardMode.change {
@@ -136,7 +138,7 @@ class BoardController extends ChangeNotifier {
     if (editing) {
       // An empty row added on the way in would move every button
       moreRows = entry.topRows.length > 1 && entry.bottomRows.length > 1;
-      _enter(veilFrom);
+      _enter();
     }
   }
 
@@ -153,13 +155,15 @@ class BoardController extends ChangeNotifier {
     if (identical(next, _layout)) return;
     _layout = next;
     host.persist(next);
+    // Its Undo goes back to before this change too, which it does not say
+    host.clearNote();
   }
 
   bool moreRows = false;
   BoardMode mode;
 
   /// Where the real remote has everything, and where the board has it now.
-  late final Board real;
+  late Board real;
   late Board places;
 
   /// Pings on every frame something moved.
@@ -199,7 +203,6 @@ class BoardController extends ChangeNotifier {
   late final Ticker _ticker;
   double _clock = 0;
   Duration _last = Duration.zero;
-  double _painted = 0;
   double _guardUntil = 0;
   double _leaveBy = 0;
   double _ticked = -1;
@@ -208,11 +211,16 @@ class BoardController extends ChangeNotifier {
   bool _hidden = false;
   bool _disposed = false;
   Timer? _idle;
+  Timer? _rest;
+  Duration? _slept;
   bool _asleep = false;
   int _numbers = 0;
 
   _Drag? _drag;
   BoardCell? get dragged => _drag?.cell;
+
+  /// The last one picked up, drawn above whatever else is in the air.
+  BoardCell? top;
   DropTarget? get target => _drag?.target;
 
   bool get editing => mode == BoardMode.edit;
@@ -225,8 +233,17 @@ class BoardController extends ChangeNotifier {
 
   void _wake() {
     if (_disposed || _ticker.isActive) return;
+    _rest?.cancel();
     _last = Duration.zero;
     _ticker.start();
+  }
+
+  // A running ticker has every frame drawn, whether anything moved or not, so
+  // the wiggle alone sleeps through half of a fast screen's frames
+  void _sleep() {
+    _ticker.stop();
+    _slept = SchedulerBinding.instance.currentFrameTimeStamp;
+    _rest = Timer(BoardMotion.wiggleRest, _wake);
   }
 
   Iterable<Anim> get _globals => [_title, _header, _footerAlpha, _veil, _outline, _dial, _shortcuts, _footer, _back];
@@ -237,8 +254,14 @@ class BoardController extends ChangeNotifier {
       marks.values.any((m) => m.anims.any((a) => a.active));
 
   void _tick(Duration elapsed) {
-    final dt = (elapsed - _last).inMicroseconds / 1e6;
+    var dt = (elapsed - _last).inMicroseconds / 1e6;
     _last = elapsed;
+    final slept = _slept;
+    if (slept != null) {
+      _slept = null;
+      final since = SchedulerBinding.instance.currentFrameTimeStamp - slept;
+      dt += (since.inMicroseconds / 1e6).clamp(0.0, 0.1);
+    }
     _clock += dt;
 
     final drag = _drag;
@@ -246,6 +269,7 @@ class BoardController extends ChangeNotifier {
     for (final anim in _globals) {
       anim.step(_clock);
     }
+    _rideAlong();
     for (final cell in cells.values) {
       for (final anim in cell.anims) {
         anim.step(_clock);
@@ -281,7 +305,6 @@ class BoardController extends ChangeNotifier {
 
     final moving = _moving;
     final busy = moving || _drag != null || structure;
-    if (!busy && wiggle.value > 0 && _clock - _painted < BoardMotion.wiggleFrame) return;
     _paint();
 
     if (mode == BoardMode.leaving && (!moving || _clock >= _leaveBy)) {
@@ -297,16 +320,20 @@ class BoardController extends ChangeNotifier {
       structure = true;
     }
     if (structure) notifyListeners();
-    if (!busy && !wiggle.active && wiggle.value == 0 && _clock >= _guardUntil) _ticker.stop();
+    if (busy || wiggle.active || mode != BoardMode.edit) return;
+    if (wiggle.value > 0) {
+      _sleep();
+    } else if (_clock >= _guardUntil) {
+      _ticker.stop();
+    }
   }
 
   /// Puts the current values on screen.
   void _paint() {
-    _painted = _clock;
     final keep = 1 - 0.5 * _back.value;
     final amplitude = wiggle.value * (1 - _back.value);
     for (final cell in cells.values) {
-      if (amplitude > 0 && _drag?.cell != cell) {
+      if (amplitude > 0) {
         final (angle, bob) = wiggleAt(cell.number, _clock, amplitude);
         cell.angle = angle;
         cell.bob = bob;
@@ -322,7 +349,10 @@ class BoardController extends ChangeNotifier {
     titleLevel.value = _title.value.clamp(0, 1);
     headerLevel.value = _header.value.clamp(0, 1);
     footerLevel.value = _footerAlpha.value.clamp(0, 1);
-    veilLevel.value = (_veil.value * keep).clamp(0, 1);
+    // Together with what a closing menu still adds, it is as dark as it should be
+    final under = host.menuVeil;
+    final veil = (_veil.value * keep).clamp(0.0, 1.0);
+    veilLevel.value = veil <= under ? 0 : 1 - (1 - veil) / (1 - under);
     dialShift.value = _dial.value;
     shortcutShift.value = _shortcuts.value;
     footerTop.value = _footer.value;
@@ -334,6 +364,7 @@ class BoardController extends ChangeNotifier {
     mode = BoardMode.done;
     _ticker.stop();
     _idle?.cancel();
+    _rest?.cancel();
     dialShift.value = 0;
     shortcutShift.value = 0;
     extent = host.places(layout).contentHeight;
@@ -346,12 +377,13 @@ class BoardController extends ChangeNotifier {
   // Entering and leaving
   // ---------------------------------------------------------------------
 
-  void _enter(double veilFrom) {
+  void _enter() {
     final now = _clock;
     final still = reduce;
     _title.fade(0, now);
     _header.fade(1, now, delay: still ? 0 : BoardMotion.headerDelay);
-    _veil.jump(veilFrom);
+    // On from where a closing hold menu has it
+    _veil.jump(host.menuVeil);
     _veil.fade(BoardMotion.veil, now);
     _outline.fade(1, now);
     _footerAlpha.fade(1, now, delay: still ? 0 : BoardMotion.marksDelay);
@@ -381,7 +413,11 @@ class BoardController extends ChangeNotifier {
         return byRow.abs() > 20 ? byRow.sign.toInt() : a.x.target.compareTo(b.x.target);
       });
 
-  bool _hasBadge(BoardCell cell) => cell.button.id != ButtonActions.power;
+  // The only Power can move but never go
+  bool _hasBadge(BoardCell cell) =>
+      cell.button.id != ButtonActions.power || layout.ids.where((id) => id == ButtonActions.power).length > 1;
+
+  bool canRemove(BoardCell cell) => _hasBadge(cell);
 
   /// Keeps what was changed.
   void done() {
@@ -411,31 +447,53 @@ class BoardController extends ChangeNotifier {
       cell.badge.fade(0, now);
       cell.press.fade(1, now);
     }
-    _title.fade(1, now);
+    // One after the other, as on the way in: they share a line
+    _title.fade(1, now, delay: reduce ? 0 : BoardMotion.headerDelay);
     _header.fade(0, now);
     _footerAlpha.fade(0, now);
     _veil.fade(0, now);
     _outline.fade(0, now);
     _back.fade(0, now);
     final next = host.places(layout);
-    _retarget(next, move: move);
+    _retarget(next, move: move, popDelay: BoardMotion.popDelay);
     _leaveBy = now + BoardMotion.leaveMax;
     _scrollWithin(next.contentHeight);
     _wake();
     notifyListeners();
   }
 
-  // The remote that comes back may be shorter than the editor was
+  // Where the page goes while rows come or go: (offset, offset, footer, footer)
+  (double, double, double, double)? _ride;
+
+  // What is left may be shorter than what was on screen
   void _scrollWithin(double content) {
     final scroll = host.scroll;
     if (!scroll.hasClients) return;
     final end = math.max(0.0, content - scroll.position.viewportDimension);
-    if (scroll.offset <= end) return;
+    if (scroll.offset > end) _scrollTo(end);
+  }
+
+  // On the footer's own spring, so that the two cannot drift apart and the
+  // switch stays under the finger
+  void _scrollTo(double end) {
+    final offset = host.scroll.offset;
     if (reduce) {
-      scroll.jumpTo(end);
+      host.scroll.jumpTo(end);
+    } else if ((_footer.target - _footer.value).abs() > 1) {
+      _ride = (offset, end, _footer.value, _footer.target);
     } else {
-      scroll.animateTo(end, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
+      host.scroll.animateTo(end, duration: const Duration(milliseconds: 220), curve: Curves.easeOutCubic);
     }
+  }
+
+  void _rideAlong() {
+    final ride = _ride;
+    final scroll = host.scroll;
+    if (ride == null || !scroll.hasClients) return;
+    final (from, to, start, stop) = ride;
+    final share = ((_footer.value - start) / (stop - start)).clamp(0.0, 1.0);
+    scroll.jumpTo((from + (to - from) * share).clamp(0.0, scroll.position.maxScrollExtent));
+    if (!_footer.active) _ride = null;
   }
 
   // ---------------------------------------------------------------------
@@ -506,7 +564,8 @@ class BoardController extends ChangeNotifier {
         cell.nameGap = spot.nameGap;
         cell.nameAlpha.jump(spot.name == null ? 0 : 1);
         if (!_initial) {
-          final delay = popDelay + math.min(arrivals++, BoardMotion.addSteps) * BoardMotion.addStep;
+          final step = mode == BoardMode.leaving ? 0 : math.min(arrivals++, BoardMotion.addSteps);
+          final delay = popDelay + step * BoardMotion.addStep;
           cell.alpha.jump(0);
           cell.alpha.fade(1, now, delay: still ? 0 : delay);
           if (!still) {
@@ -558,6 +617,10 @@ class BoardController extends ChangeNotifier {
 
     for (final entry in cells.entries) {
       final cell = entry.value;
+      if (editing && !_initial && cell.button.id == ButtonActions.power && _drag?.cell != cell) {
+        final on = _hasBadge(cell) ? 1.0 : 0.0;
+        if (cell.badge.target != on) still ? cell.badge.jump(on) : cell.badge.spring(on, BoardMotion.pop, now);
+      }
       if (seen.contains(entry.key) || cell.exiting) continue;
       cell.exiting = true;
       cell.alpha.fade(0, now);
@@ -617,8 +680,8 @@ class BoardController extends ChangeNotifier {
       // The plus sits in the margin that is free beside the row, which never
       // moves for it
       final margin = width - row.right;
-      final size = (margin - 2).clamp(24.0, 40.0);
-      final x = math.min(row.right + margin / 2, width - size / 2 - 1);
+      final size = (margin - 3).clamp(16.0, 40.0);
+      final x = row.right + math.min((margin - size) / 2, BoardMotion.plusGap) + size / 2;
       wanted['plus:$id'] = (MarkKind.plus, pos, Offset(x, row.centerY), size);
     }
     for (final spot in next.spots) {
@@ -707,6 +770,7 @@ class BoardController extends ChangeNotifier {
       marksDelay: popDelay,
       morph: morph,
     );
+    _scrollWithin(editing ? _extentAfter : places.contentHeight);
     _wake();
     notifyListeners();
   }
@@ -753,28 +817,28 @@ class BoardController extends ChangeNotifier {
   /// The message lies over the footer, which fades out below it and back.
   void underMessage(bool shown) {
     if (!editing) return;
-    _footerAlpha.fade(shown ? 0 : 1, _clock);
+    _footerAlpha.fade(shown ? 0 : 1, _clock, delay: shown || reduce ? 0 : BoardMotion.headerDelay);
     _wake();
   }
 
   void setMoreRows(bool on) {
     if (!editing || on == moreRows) return;
     Haptics.light();
-    apply(layout, moreRows: on, popDelay: on ? BoardMotion.moreRowsPopDelay : 0);
-    if (!on) return;
-    // The switch stays under the finger: the page goes with its end as that
-    // moves down
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      final scroll = host.scroll;
-      if (_disposed || !scroll.hasClients) return;
-      final end = scroll.position.maxScrollExtent;
-      if (end <= scroll.offset) return;
-      if (reduce) {
-        scroll.jumpTo(end);
-      } else {
-        scroll.animateTo(end, duration: const Duration(milliseconds: 300), curve: Curves.easeOutCubic);
-      }
-    });
+    apply(
+      layout,
+      moreRows: on,
+      moveDelay: on ? BoardMotion.moreRowsDelay : 0,
+      popDelay: on ? BoardMotion.moreRowsPopDelay : 0,
+    );
+    final scroll = host.scroll;
+    if (!on || !scroll.hasClients) return;
+    void toEnd() {
+      final end = _extentAfter - scroll.position.viewportDimension;
+      if (end > scroll.offset) _scrollTo(end);
+    }
+
+    // Without motion there is no later frame for the taller page
+    reduce ? WidgetsBinding.instance.addPostFrameCallback((_) => _disposed ? null : toEnd()) : toEnd();
   }
 
   /// Moves a button one step for a screen reader, which cannot drag.
@@ -791,9 +855,11 @@ class BoardController extends ChangeNotifier {
   // The list
   // ---------------------------------------------------------------------
 
-  void openSwap(int key) {
+  /// [held] when the finger had it a little off the board, which is not a button
+  /// that slid under it.
+  void openSwap(int key, {bool held = false}) {
     final cell = cells[key];
-    if (!editing || _picking || cell == null || cell.exiting || !_settled(cell)) return;
+    if (!editing || _picking || cell == null || cell.exiting || !(held || _settled(cell))) return;
     _open(PickSwap(cell.button.id), cell.pos);
   }
 
@@ -861,17 +927,22 @@ class BoardController extends ChangeNotifier {
     if (mode != BoardMode.edit) return;
     // The clock stood still under the list; its time must not arrive in one step
     _ticker.stop();
+    _slept = null;
     final now = _clock;
     _veil.fade(BoardMotion.veil, now);
     if (!layout.sameIds(before)) {
       final next = host.places(layout, moreRows: moreRows, editing: true);
       _reveal(next, pos);
+      final scroll = host.scroll;
+      final y = (next.row(pos.zone, pos.row)?.centerY ?? next.at(pos)?.center.dy ?? 0) -
+          (scroll.hasClients ? scroll.offset : 0);
+      final seen = BoardMotion.pagePast(y / next.height);
       _retarget(
         next,
-        moveDelay: BoardMotion.pageMostlyGone,
+        moveDelay: seen,
         // The row makes room first, then the new buttons pop into it
-        popDelay: BoardMotion.pageMostlyGone + BoardMotion.popDelay,
-        marksDelay: BoardMotion.pageMostlyGone,
+        popDelay: seen + BoardMotion.popDelay,
+        marksDelay: seen,
         morph: true,
       );
     }
@@ -927,6 +998,16 @@ class BoardController extends ChangeNotifier {
     _wake();
   }
 
+  void pressMark(BoardMark mark, bool down) {
+    if (mark.exiting) return;
+    mark.pop.fade(
+      down && !reduce ? BoardMotion.pressMark : 1,
+      _clock,
+      length: down ? BoardMotion.pressIn : BoardMotion.pressOut,
+    );
+    _wake();
+  }
+
   /// [down] is where the finger came down and [at] where it is, both on the
   /// board.
   bool pickUp(int key, Offset down, Offset at, Offset global) {
@@ -949,6 +1030,8 @@ class BoardController extends ChangeNotifier {
       cell.lift.spring(BoardMotion.lift, BoardMotion.pop, now);
     }
     cell.lifted = true;
+    top = cell;
+    _ride = null;
     cell.ring.fade(1, now);
     cell.badge.fade(0, now);
     cell.nameAlpha.fade(0, now);
@@ -1162,13 +1245,22 @@ class BoardController extends ChangeNotifier {
   }
 
   void _aim(_Drag drag, {bool release = false}) {
-    final (candidate, outside) = _candidate(drag);
+    var (candidate, outside) = _candidate(drag);
     if (candidate == drag.target) {
       drag.pending = null;
       return;
     }
     if (!release) {
       if (drag.speed > BoardMotion.tooFast) return;
+      // The way to a row goes over the dial's buttons, which must not light up
+      // one after the other
+      if (candidate is DropTrade && drag.velocity.distance > BoardMotion.tradeFast) {
+        if (drag.target is! DropTrade) {
+          drag.pending = null;
+          return;
+        }
+        candidate = const DropHome();
+      }
       final dwell = outside
           ? BoardMotion.outsideDwell
           : candidate is DropTrade
@@ -1259,6 +1351,16 @@ class BoardController extends ChangeNotifier {
     reduce ? cell.lift.jump(1) : cell.lift.spring(1, BoardMotion.settle, now);
     cell.ring.fade(0, now);
     if (cell.name != null && places.of(cell.button.key)?.name != null) cell.nameAlpha.fade(1, now);
+    // The partner flies over the others too, and its name comes when it is there
+    final other = cells[partner];
+    if (other != null && !reduce) {
+      other.lifted = true;
+      if (other.nameAlpha.target > 0) {
+        other.nameAlpha.fade(0, now);
+        other.nameAlpha.fade(1, now, delay: BoardMotion.tradeNameDelay);
+      }
+    }
+    _scrollWithin(_extentAfter);
     if (_hasBadge(cell)) cell.badge.spring(1, BoardMotion.pop, now);
     if (reduce) {
       cell.alpha.jump(0);
@@ -1309,7 +1411,30 @@ class BoardController extends ChangeNotifier {
   void appBack() {
     _hidden = false;
     if (editing && !reduce) wiggle.to(1, _clock, BoardMotion.wiggleIn);
+    _asleep = false;
+    touched();
     _wake();
+  }
+
+  /// The window changed under the board: a foldable, a split screen, the text
+  /// size. Everything goes straight to its new place.
+  void resized() {
+    if (_disposed || mode == BoardMode.done) return;
+    cancelDrag(jump: true);
+    real = host.places(original);
+    extent = 0;
+    _retarget(host.places(layout, moreRows: moreRows, editing: editing));
+    extent = _extentAfter;
+    for (final anim in [
+      _dial, _shortcuts, _footer, //
+      for (final cell in cells.values) ...[cell.x, cell.y, cell.size],
+      for (final mark in marks.values) ...[mark.x, mark.y, mark.size],
+    ]) {
+      anim.jump(anim.target);
+    }
+    _wake();
+    _paint();
+    notifyListeners();
   }
 
   bool get hidden => _hidden;
@@ -1318,6 +1443,7 @@ class BoardController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _idle?.cancel();
+    _rest?.cancel();
     _ticker.dispose();
     for (final cell in cells.values) {
       cell.dispose();

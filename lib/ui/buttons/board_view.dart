@@ -17,6 +17,7 @@ import '../../core/button_layout.dart';
 import '../../core/haptics.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/app_switch.dart';
 import 'board_controller.dart';
 import 'board_model.dart';
@@ -54,6 +55,7 @@ class BoardSurface extends StatelessWidget {
     required this.board,
     required this.look,
     required this.hasShortcuts,
+    required this.margin,
     required this.onEditShortcuts,
     required this.scrolls,
   });
@@ -61,74 +63,93 @@ class BoardSurface extends StatelessWidget {
   final BoardController board;
   final ButtonLook look;
   final bool hasShortcuts;
+
+  /// What the app shortcuts keep to the sides.
+  final double margin;
   final VoidCallback onEditShortcuts;
 
   /// Whether the editor is taller than the screen, which makes a drag wait.
   final bool Function() scrolls;
 
+  Widget _faceOf(BoardCell cell) {
+    if (!identical(cell.builtFor, look.icon)) {
+      cell.built = _Face(key: cell.faceKey, cell: cell, board: board, look: look);
+      cell.builtFor = look.icon;
+    }
+    return cell.built!;
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
     final editing = board.editing || board.mode == BoardMode.leaving;
-    return _KeepEdges(
-      board: board,
-      height: board.extent,
-      child: Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: CustomPaint(painter: _VeilPainter(board.veilLevel, theme.windowBg)),
+    // Not read out from under the board either, where a tap would reach the TV
+    return BlockSemantics(
+      child: _KeepEdges(
+        board: board,
+        height: board.extent,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Positioned.fill(
+              child: IgnorePointer(
+                child: CustomPaint(painter: _VeilPainter(board.veilLevel, theme.windowBg)),
+              ),
             ),
-          ),
-          // Nothing on the remote beneath takes a touch while the board is up
-          Positioned.fill(
-            child: board.editing
-                ? _Touch(board: board, scrolls: scrolls)
-                : const Listener(behavior: HitTestBehavior.opaque),
-          ),
-          if (editing && hasShortcuts) _ShortcutsPill(board: board, onTap: onEditShortcuts),
-          Positioned.fill(
-            child: IgnorePointer(
-              child: ExcludeSemantics(
-                child: Flow(
-                  clipBehavior: Clip.none,
-                  delegate: _BoardFlow(board, [
-                    for (final mark in board.marks.values) _Item.mark(mark),
-                    for (final cell in board.cells.values) _Item.name(cell),
-                    for (final cell in board.cells.values)
-                      if (!cell.lifted) _Item.face(cell),
-                  ]),
-                  children: [
-                    for (final mark in board.marks.values) _Mark(mark: mark, theme: theme),
-                    for (final cell in board.cells.values) _Name(cell: cell, theme: theme),
-                    for (final cell in board.cells.values)
-                      if (!cell.lifted) _Face(key: cell.faceKey, cell: cell, board: board, look: look),
-                  ],
+            // Nothing on the remote beneath takes a touch while the board is up
+            Positioned.fill(
+              child: board.editing
+                  ? _Touch(board: board, scrolls: scrolls)
+                  : const Listener(behavior: HitTestBehavior.opaque),
+            ),
+            if (editing && hasShortcuts) _ShortcutsPanel(board: board, margin: margin, onTap: onEditShortcuts),
+            Positioned.fill(
+              child: IgnorePointer(
+                child: ExcludeSemantics(
+                  child: Flow(
+                    clipBehavior: Clip.none,
+                    delegate: _BoardFlow(board, [
+                      for (final mark in board.marks.values) _Item.mark(mark),
+                      for (final cell in board.cells.values) _Item.name(cell),
+                      for (final cell in board.cells.values)
+                        if (!cell.lifted) _Item.face(cell),
+                    ]),
+                    children: [
+                      for (final mark in board.marks.values) _Mark(mark: mark, theme: theme),
+                      for (final cell in board.cells.values) _Name(cell: cell, theme: theme),
+                      for (final cell in board.cells.values)
+                        if (!cell.lifted) _faceOf(cell),
+                    ],
+                  ),
                 ),
               ),
             ),
-          ),
-          // Not while a button is in the air, which a screen reader cannot do anyway
-          if (board.editing)
-            Positioned.fill(key: const ValueKey('actions'), child: board.dragged == null ? _Actions(board: board) : const SizedBox.shrink()),
-          if (editing)
-            Positioned(
-              key: const ValueKey('footer'),
-              left: 0,
-              right: 0,
-              top: 0,
-              child: AnimatedBuilder(
-                animation: board.footerTop,
-                builder: (context, child) =>
-                    Transform.translate(offset: Offset(0, board.footerTop.value), child: child),
-                child: IgnorePointer(
-                  ignoring: !board.editing,
-                  child: FadeTransition(opacity: board.footerLevel, child: _Footer(board: board)),
+            // Not while a button is in the air, which a screen reader cannot do anyway
+              if (board.editing)
+                Positioned.fill(
+                  key: const ValueKey('actions'),
+                  child: board.dragged == null && SemanticsBinding.instance.semanticsEnabled
+                      ? _Actions(board: board)
+                      : const SizedBox.shrink(),
+                ),
+            if (editing)
+              Positioned(
+                key: const ValueKey('footer'),
+                left: 0,
+                right: 0,
+                top: 0,
+                child: AnimatedBuilder(
+                  animation: board.footerTop,
+                  builder: (context, child) =>
+                      Transform.translate(offset: Offset(0, board.footerTop.value), child: child),
+                  child: IgnorePointer(
+                    ignoring: !board.editing,
+                    child: FadeTransition(opacity: board.footerLevel, child: _Footer(board: board)),
+                  ),
                 ),
               ),
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -231,7 +252,8 @@ class BoardLift extends StatelessWidget {
   Widget build(BuildContext context) {
     final lifted = [
       for (final cell in board.cells.values)
-        if (cell.lifted) cell,
+        if (cell.lifted && cell != board.top) cell,
+      if (board.top case final top? when top.lifted && board.cells.containsValue(top)) top,
     ];
     if (lifted.isEmpty) return const SizedBox.shrink();
     return IgnorePointer(
@@ -411,8 +433,13 @@ class _DiscPainter extends CustomPainter {
       fill = Color.lerp(fill, theme.primaryText, (0.18 * trade + 0.10 * ring).clamp(0, 1))!;
     }
     // A shadow cannot be seen on black, where the ring carries the lift alone
-    if (ring > 0.5 && theme.windowBg.computeLuminance() > 0.4) {
-      canvas.drawShadow(Path()..addOval(Rect.fromCircle(center: center, radius: radius)), Colors.black, 8, true);
+    if (ring > 0 && theme.windowBg.computeLuminance() > 0.4) {
+      canvas.drawShadow(
+        Path()..addOval(Rect.fromCircle(center: center, radius: radius)),
+        Colors.black.withValues(alpha: ring),
+        8,
+        true,
+      );
     }
     canvas.drawCircle(center, radius, Paint()..color = fill);
     final outline = board.outline * (1 - ring);
@@ -645,9 +672,10 @@ class _BoardRecognizer extends OneSequenceGestureRecognizer {
     board.touched();
     final cell = hit.cell;
     if (cell != null && !hit.badge) board.press(cell.button.key, true);
+    if (hit.mark case final mark?) board.pressMark(mark, true);
     if (!scrolls()) {
       resolve(GestureDisposition.accepted);
-    } else if (cell != null) {
+    } else if (cell != null && !hit.badge) {
       _hold = Timer(BoardMotion.holdToDrag, () {
         if (_down == null || _moved) return;
         resolve(GestureDisposition.accepted);
@@ -688,7 +716,7 @@ class _BoardRecognizer extends OneSequenceGestureRecognizer {
       if (_dragging) {
         tapped ? board.cancelDrag() : board.drop();
       }
-      if (tapped) _tap(_hit!);
+      if (tapped) _tap(_hit!, held: _dragging);
       _end(down.pointer);
     } else if (event is PointerCancelEvent) {
       if (_dragging) board.cancelDrag();
@@ -696,20 +724,21 @@ class _BoardRecognizer extends OneSequenceGestureRecognizer {
     }
   }
 
-  void _tap(BoardHit hit) {
+  void _tap(BoardHit hit, {required bool held}) {
     final cell = hit.cell;
     if (cell == null) {
       board.openAt(hit.mark!.pos);
     } else if (hit.badge) {
       board.remove(cell.button.key);
     } else {
-      board.openSwap(cell.button.key);
+      board.openSwap(cell.button.key, held: held);
     }
   }
 
   void _end(int pointer) {
     final cell = _hit?.cell;
     if (cell != null) board.press(cell.button.key, false);
+    if (_hit?.mark case final mark?) board.pressMark(mark, false);
     _hold?.cancel();
     _down = null;
     _hit = null;
@@ -825,7 +854,7 @@ class _Actions extends StatelessWidget {
           if (layout.dialPlaces[i].id.isEmpty)
             CustomSemanticsAction(label: 'Move to empty place ${i + 1} by the dial'): () =>
                 move(ButtonPos.dial(i), 'round the dial'),
-        if (cell.button.id != ButtonActions.power)
+        if (board.canRemove(cell))
           const CustomSemanticsAction(label: 'Remove'): () {
             if (board.remove(key)) say('$name removed');
           },
@@ -1015,6 +1044,8 @@ class _Footer extends StatelessWidget {
           ),
           AnimatedSwitcher(
             duration: const Duration(milliseconds: 120),
+            layoutBuilder: (current, previous) =>
+                Stack(alignment: Alignment.topLeft, children: [...previous, ?current]),
             child: on
                 ? Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -1028,22 +1059,22 @@ class _Footer extends StatelessWidget {
   }
 }
 
-/// Over the dimmed app shortcuts, which are picked in Settings.
-class _ShortcutsPill extends StatelessWidget {
-  const _ShortcutsPill({required this.board, required this.onTap});
+/// Stands in for the app shortcuts, which are picked in Settings.
+class _ShortcutsPanel extends StatelessWidget {
+  const _ShortcutsPanel({required this.board, required this.margin, required this.onTap});
 
   final BoardController board;
+  final double margin;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
-    final middle = board.real.shortcutsTop + board.real.shortcutsHeight / 2;
     return Positioned(
-      left: 0,
-      right: 0,
-      top: middle - 22,
-      height: 44,
+      left: margin,
+      right: margin,
+      top: board.real.shortcutsTop,
+      height: board.real.shortcutsHeight,
       child: AnimatedBuilder(
         animation: board.shortcutShift,
         builder: (context, child) => Transform.translate(offset: Offset(0, board.shortcutShift.value), child: child),
@@ -1051,16 +1082,38 @@ class _ShortcutsPill extends StatelessWidget {
           ignoring: !board.editing,
           child: FadeTransition(
             opacity: board.headerLevel,
-            child: Center(
-              child: TextButton(
-                onPressed: onTap,
-                style: TextButton.styleFrom(
-                  backgroundColor: theme.surfaceBg,
-                  foregroundColor: theme.primaryText,
-                  minimumSize: const Size(48, 44),
-                  side: BorderSide(color: theme.btnGhostBorder),
+            child: Semantics(
+              button: true,
+              label: 'Edit app shortcuts',
+              excludeSemantics: true,
+              onTap: onTap,
+              child: Material(
+                color: Color.lerp(theme.windowBg, theme.primaryText, 0.07),
+                borderRadius: BorderRadius.circular(16),
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: onTap,
+                  splashColor: theme.primaryText.withAlpha(0x22),
+                  highlightColor: theme.primaryText.withAlpha(0x22),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 10, 0),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'App shortcuts',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500, color: theme.secondaryText),
+                          ),
+                        ),
+                        Text('Edit', style: TextStyle(fontSize: 14, color: theme.secondaryText)),
+                        const SizedBox(width: 2),
+                        AppIcon('ic_chevron_right', size: 18, color: theme.secondaryText),
+                      ],
+                    ),
+                  ),
                 ),
-                child: const Text('Edit app shortcuts', style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500)),
               ),
             ),
           ),
