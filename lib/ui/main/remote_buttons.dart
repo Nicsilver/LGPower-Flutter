@@ -53,7 +53,8 @@ class RemoteButtons {
     required this.dpadTourKey,
     this.plan,
     this.hidden = false,
-    this.onMenu,
+    this.onEdit,
+    this.live,
     this.riseOnHold = true,
   });
 
@@ -88,7 +89,15 @@ class RemoteButtons {
   final bool hidden;
 
   /// Holding a button that has no hold job of its own.
-  final void Function(ButtonPos pos, LayoutButton button)? onMenu;
+  final void Function(ButtonPos pos, LayoutButton button, HeldPress? held)? onEdit;
+
+  /// False once the editor has the remote: a finger that was already down on
+  /// another button when it arrived must not reach the TV.
+  final bool Function()? live;
+
+  VoidCallback _ifLive(VoidCallback run) => () {
+    if (live?.call() ?? true) run();
+  };
 
   /// Off where motion is reduced: the held button then just stays down.
   final bool riseOnHold;
@@ -317,7 +326,7 @@ class RemoteButtons {
         child: child,
       );
     } else {
-      final menu = hold == null ? onMenu : null;
+      final edit = hold == null ? onEdit : null;
       result = CircleButton(
         circleKey: tourKey,
         size: size,
@@ -329,13 +338,10 @@ class RemoteButtons {
         labelOneLine: oneLine,
         labelWidth: labelWidth,
         semanticLabel: action.description,
-        holdRise: menu != null && riseOnHold,
-        onTap: found.unknown ? null : () => action.tap(actions),
-        onLongPress: hold is LongPressHold
-            ? () => hold.run(actions)
-            : menu == null
-            ? null
-            : () => menu(pos, button),
+        holdRise: edit != null && riseOnHold,
+        onTap: found.unknown ? null : _ifLive(() => action.tap(actions)),
+        onLongPress: hold is LongPressHold ? _ifLive(() => hold.run(actions)) : null,
+        onHeld: edit == null ? null : (held) => edit(pos, button, held),
         child: child,
       );
     }

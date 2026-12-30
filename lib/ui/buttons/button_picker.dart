@@ -34,7 +34,6 @@ class PickRequest {
     required this.hasIr,
     required this.onApps,
     this.onUndo,
-    this.dimmed = false,
   });
 
   final PickMode mode;
@@ -59,9 +58,6 @@ class PickRequest {
 
   /// Takes the last pick back again; without it the message offers no Undo.
   final VoidCallback? onUndo;
-
-  /// The caller already dims what is under the page.
-  final bool dimmed;
 }
 
 typedef ButtonPickerPage = Future<void> Function(BuildContext context, PickRequest request);

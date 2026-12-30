@@ -18,6 +18,7 @@ import '../../core/haptics.dart';
 import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
 import '../widgets/app_icon.dart';
+import '../main/widgets/ripple.dart';
 import '../widgets/app_switch.dart';
 import 'board_controller.dart';
 import 'board_model.dart';
@@ -375,7 +376,7 @@ class _Face extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
     return CustomPaint(
-      painter: _DiscPainter(cell, board, theme, look),
+      painter: _DiscPainter(cell, board, theme, look, rippleColorOf(context)),
       foregroundPainter: _BadgePainter(cell, board, theme),
       child: Center(
         child: ListenableBuilder(
@@ -411,7 +412,9 @@ class _Face extends StatelessWidget {
 }
 
 class _DiscPainter extends CustomPainter {
-  _DiscPainter(this.cell, this.board, this.theme, this.look) : super(repaint: cell.face);
+  _DiscPainter(this.cell, this.board, this.theme, this.look, this.ripple) : super(repaint: cell.face);
+
+  final Color ripple;
 
   final BoardCell cell;
   final BoardController board;
@@ -442,6 +445,8 @@ class _DiscPainter extends CustomPainter {
       );
     }
     canvas.drawCircle(center, radius, Paint()..color = fill);
+    final glow = cell.glow.value.clamp(0.0, 1.0);
+    if (glow > 0) canvas.drawCircle(center, radius, Paint()..color = ripple.withValues(alpha: ripple.a * glow));
     final outline = board.outline * (1 - ring);
     if (outline > 0) {
       canvas.drawCircle(
@@ -815,7 +820,13 @@ class _Actions extends StatelessWidget {
     int rowCount(Zone zone) => places.rows.where((r) => r.zone == zone).length;
     int inRow(Zone zone, int row) => places.row(zone, row)?.count ?? 0;
 
-    Widget node(Rect rect, {required String label, required VoidCallback onTap, Map<CustomSemanticsAction, VoidCallback>? actions}) =>
+    Widget node(
+      Rect rect, {
+      required String label,
+      required VoidCallback onTap,
+      Map<CustomSemanticsAction, VoidCallback>? actions,
+      bool focus = false,
+    }) =>
         Positioned.fromRect(
           rect: rect,
           child: Semantics(
@@ -824,7 +835,7 @@ class _Actions extends StatelessWidget {
             label: label,
             onTap: onTap,
             customSemanticsActions: actions,
-            child: const SizedBox.expand(),
+            child: focus ? _TakeFocus(board: board) : const SizedBox.expand(),
           ),
         );
 
@@ -872,6 +883,7 @@ class _Actions extends StatelessWidget {
                   '${cell.pos.zone == Zone.dial ? '' : ', ${cell.pos.index + 1} of ${inRow(cell.pos.zone, cell.pos.row)}'}',
               onTap: () => board.openSwap(cell.button.key),
               actions: actionsFor(cell),
+              focus: cell.button.key == board.focus,
             ),
         for (final mark in board.marks.values)
           if (!mark.exiting && mark.kind != MarkKind.gap)
@@ -883,6 +895,31 @@ class _Actions extends StatelessWidget {
       ],
     );
   }
+}
+
+/// Puts the screen reader on the button whose hold opened the editor.
+class _TakeFocus extends StatefulWidget {
+  const _TakeFocus({required this.board});
+
+  final BoardController board;
+
+  @override
+  State<_TakeFocus> createState() => _TakeFocusState();
+}
+
+class _TakeFocusState extends State<_TakeFocus> {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      widget.board.focus = null;
+      context.findRenderObject()?.sendSemanticsEvent(const FocusSemanticEvent());
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.expand();
 }
 
 // ---------------------------------------------------------------------

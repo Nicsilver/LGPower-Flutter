@@ -15,7 +15,7 @@ abstract final class BoardMotion {
   /// A dropped button and its trading partner.
   static const land = SpringDescription(mass: 1, stiffness: 500, damping: 38);
 
-  /// The list page, the hold menu, any trip over [longTrip].
+  /// The list page, any trip over [longTrip].
   static const page = SpringDescription(mass: 1, stiffness: 450, damping: 42.4);
 
   static const fade = 0.120;
@@ -24,7 +24,6 @@ abstract final class BoardMotion {
   static const longTrip = 250.0;
 
   static const veil = 0.58;
-  static const menuVeil = 0.62;
   static const listVeil = 0.75;
 
   // Entering
@@ -133,12 +132,9 @@ abstract final class BoardMotion {
   /// page follows.
   static const edgeStart = 24.0;
 
-  // Hold menu and message
+  // A held button on the remote, and the message
   static const holdRiseAfter = Duration(milliseconds: 150);
   static const holdRiseTo = 0.94;
-  static const menuFrom = 0.6;
-  static const menuAway = 0.85;
-  static const menuBack = 0.90;
   static const messageRise = 24.0;
   static const messageTime = Duration(seconds: 6);
   static const nameMenuDelay = Duration(milliseconds: 80);

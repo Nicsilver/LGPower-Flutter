@@ -2,10 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
 import 'package:flutter/material.dart';
-import 'package:flutter/physics.dart';
+import 'package:flutter/semantics.dart';
 
 import '../../buttons/board_motion.dart';
 import 'ripple.dart';
+
+/// The finger that held a button, for a caller that goes on with it: where it
+/// is, and how large the button was drawn under it.
+typedef HeldPress = ({int pointer, Offset position, double scale});
 
 /// Shared press-scale feedback (spec §5's "global press animation"): scale to
 /// [pressedScale] over 70ms on down, back to 1.0 over 150ms on up/cancel,
@@ -22,11 +26,16 @@ class PressScale extends StatefulWidget {
     this.rippleShape = const CircleBorder(),
     this.pressed,
     this.ripple,
+    this.onHeld,
     this.holdRise = false,
   });
 
-  /// While a finger stays down the child rises again, slowly, and pops to full
-  /// size when [onLongPress] takes: a sign that something is coming.
+  /// A hold that opens the button editor, in place of [onLongPress]. Null from a
+  /// screen reader, which has no finger.
+  final ValueChanged<HeldPress?>? onHeld;
+
+  /// While a finger stays down the child rises again, slowly, up to the moment
+  /// [onHeld] takes: a sign that something is coming.
   final bool holdRise;
 
   final Widget child;
@@ -91,7 +100,15 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
   Timer? _rise;
   Offset? _down;
 
+  // The first finger on the button, which is the one a hold is timed for
+  int? _pointer;
+  Offset _at = Offset.zero;
+
   void _onDown(PointerDownEvent event) {
+    if (_pointer == null) {
+      _pointer = event.pointer;
+      _at = event.position;
+    }
     _down = event.position;
     if (widget.onTap != null || widget.holdRise) _animateDown();
     if (!widget.holdRise) return;
@@ -110,8 +127,14 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
   // A finger that slid away or started a scroll gets no hold, so nothing may
   // still look like one is coming
   void _onMove(PointerMoveEvent event) {
+    if (event.pointer == _pointer) _at = event.position;
     final down = _down;
     if (widget.holdRise && down != null && (event.position - down).distance > kTouchSlop) _onRelease();
+  }
+
+  void _onUp(PointerEvent event) {
+    if (event.pointer == _pointer) _pointer = null;
+    _onRelease();
   }
 
   void _onRelease() {
@@ -126,13 +149,16 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
     }
   }
 
-  void _onLongPress() {
-    if (widget.holdRise) {
-      _rise?.cancel();
-      _down = null;
-      _controller.animateWith(SpringSimulation(BoardMotion.pop, _controller.value, 1, 0, snapToEnd: true));
-    }
-    widget.onLongPress!();
+  void _onHeld() {
+    final pointer = _pointer;
+    final scale = _controller.value;
+    _rise?.cancel();
+    _down = null;
+    // The editor draws the button from here on, and this one is at rest for when
+    // it shows again
+    _releasePending = false;
+    _controller.value = 1;
+    widget.onHeld!(pointer == null ? null : (pointer: pointer, position: _at, scale: scale));
   }
 
   @override
@@ -144,9 +170,12 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
 
   @override
   Widget build(BuildContext context) {
+    final edit = widget.onHeld == null ? null : () => widget.onHeld!(null);
     return Semantics(
       button: true,
       label: widget.semanticLabel,
+      onLongPressHint: edit == null ? null : 'Edit remote',
+      customSemanticsActions: edit == null ? null : {const CustomSemanticsAction(label: 'Edit remote'): edit},
       // A raw Listener fires on the very first pointer contact regardless of
       // the gesture arena -- GestureDetector's onTapDown is delayed until the
       // tap recognizer actually wins (an ancestor scrollable, or another
@@ -155,11 +184,11 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
       child: Listener(
         onPointerDown: _onDown,
         onPointerMove: _onMove,
-        onPointerUp: (_) => _onRelease(),
-        onPointerCancel: (_) => _onRelease(),
+        onPointerUp: _onUp,
+        onPointerCancel: _onUp,
         child: GestureDetector(
           onTap: widget.onTap,
-          onLongPress: widget.onLongPress == null ? null : _onLongPress,
+          onLongPress: widget.onHeld != null ? _onHeld : widget.onLongPress,
           child: ScaleTransition(
             scale: _controller,
             child: PointerRipple(

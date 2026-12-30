@@ -17,11 +17,11 @@ import 'package:lgpower/ui/buttons/board_controller.dart';
 import 'package:lgpower/ui/buttons/board_model.dart';
 import 'package:lgpower/ui/buttons/board_motion.dart';
 import 'package:lgpower/ui/buttons/board_view.dart';
-import 'package:lgpower/ui/buttons/hold_menu.dart';
 import 'package:lgpower/ui/buttons/slots.dart';
 import 'package:lgpower/ui/main/main_screen.dart';
 import 'package:lgpower/ui/main/widgets/circle_button.dart';
 import 'package:lgpower/ui/main/widgets/dpad.dart';
+import 'package:lgpower/ui/main/widgets/ripple.dart';
 import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 
 import 'layout_harness.dart';
@@ -281,6 +281,46 @@ Future<void> _expectNothingMoves(WidgetTester tester, String reason) async {
           '${texts.where((t) => t.$1 == name.text).map((t) => t.$2).toList()}',
     );
   }
+}
+
+Finder _control(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
+
+/// Everything the remote could have sent the TV.
+List<Object> _sent(LayoutFakeClient client) => [
+  ...client.pressedKeys,
+  ...client.launched,
+  ...client.inputCalls,
+  ...client.modeCalls,
+  ...client.setVolumeCalls,
+  ...client.frames,
+  if (client.screenOffCalls > 0) 'screen off',
+  if (client.powerOffs > 0) 'power off',
+];
+
+/// Holds the button called [label] on the remote until the editor is there.
+Future<(TestGesture, Offset)> _hold(WidgetTester tester, String label) async {
+  final at = tester.getCenter(_control(label));
+  final gesture = await tester.startGesture(at);
+  await tester.pump(const Duration(milliseconds: 499));
+  expect(_editorIsOpen, isFalse, reason: 'not before the long press');
+  await tester.pump(const Duration(milliseconds: 2));
+  return (gesture, at);
+}
+
+/// Carries a held button on, as [_moveTo] does.
+Future<void> _carry(WidgetTester tester, TestGesture gesture, Offset from, Offset to) =>
+    _moveTo(tester, gesture, from, to, started: const Duration(milliseconds: 500));
+
+Future<void> _lift(WidgetTester tester, TestGesture gesture) async {
+  await gesture.up();
+  await _run(tester);
+}
+
+/// The disc a button has on screen, as the board draws it.
+Rect _drawn(WidgetTester tester, String id) {
+  final cell = _cell(tester, id);
+  final size = cell.size.value * cell.press.value * cell.lift.value * cell.pop.value;
+  return Rect.fromCircle(center: _at(tester, id), radius: size / 2);
 }
 
 void main() {
@@ -662,20 +702,6 @@ void main() {
     }
 
     await _remote(tester);
-    await tester.longPress(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Keyboard'));
-    await _run(tester, 600);
-    final menu = tester.getRect(find.text('Edit whole remote'));
-    await swipe('startBackGesture');
-    await swipe('updateBackGestureProgress', 0.5);
-    expect(tester.getRect(find.text('Edit whole remote')).width, lessThan(menu.width));
-    await swipe('cancelBackGesture');
-    await _run(tester, 500);
-    expect((tester.getRect(find.text('Edit whole remote')).center - menu.center).distance, lessThan(0.5));
-    await swipe('startBackGesture');
-    await swipe('commitBackGesture');
-    await _run(tester, 500);
-    expect(find.byType(HoldMenu), findsNothing);
-
     await _openEditor(tester);
     final board = _board(tester);
     final places = [for (final c in board.cells.values) c.center];
@@ -694,25 +720,6 @@ void main() {
     await _run(tester, 700);
     await settle(tester);
     expect(_editorIsOpen, isFalse);
-    await unmount(tester);
-  });
-
-  testWidgets('editing from the hold menu of a scrolled remote keeps the scroll position', (tester) async {
-    await _remote(tester, size: const Size(360, 640), textScale: 1.5);
-    final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).first).controller!;
-    expect(scroll.position.maxScrollExtent, greaterThan(20));
-    scroll.jumpTo(scroll.position.maxScrollExtent);
-    await tester.pump();
-    final was = scroll.offset;
-    final keyboardAt = find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Screen Off');
-    await tester.longPress(keyboardAt);
-    await _run(tester, 500);
-    await tester.tap(find.text('Edit whole remote'));
-    await tester.pump(const Duration(milliseconds: 130));
-    await _run(tester, 900);
-    expect(_board(tester).editing, isTrue);
-    expect(scroll.offset, was);
-    await _done(tester);
     await unmount(tester);
   });
 
@@ -834,104 +841,341 @@ void main() {
     await unmount(tester);
   });
 
-  group('hold menu', () {
-    Finder control(String label) => find.byWidgetPredicate((w) => w is Semantics && w.properties.label == label);
+  testWidgets('a swap low on a small remote is played in view, with its name', (tester) async {
+    final (_, prefs, tv) = await _remote(tester, size: const Size(360, 640));
+    await _openEditor(tester);
+    await tester.tapAt(_at(tester, 'picture'));
+    await _run(tester, 1200);
+    await _pick(tester, 'Guide');
+    BoardCell? cell;
+    for (var t = 0; t < 400 && cell == null; t += 16) {
+      await tester.pump(_frame);
+      if (_editorIsOpen) cell = _board(tester).cells.values.where((c) => c.button.id == 'guide').firstOrNull;
+    }
+    final page = find.text('Swap Picture', skipOffstage: false);
+    while (cell!.swap.value == 0) {
+      expect(cell.name!.text, 'Picture');
+      await tester.pump(_frame);
+    }
+    final low = _onScreen(tester, cell.center).dy + cell.size.value / 2;
+    expect(low, lessThan(640));
+    expect(page.evaluate().isEmpty || tester.getTopLeft(page).dy > low, isTrue);
+    await _run(tester, 100);
+    expect(cell.name!.text, 'Guide');
+    await _run(tester, 900);
+    expect(_saved(prefs, tv).bottom.single, contains('guide'));
+    await _done(tester);
+    await unmount(tester);
+  });
 
-    testWidgets('a swap low on a small remote is played in view, with its name', (tester) async {
-      final (_, prefs, tv) = await _remote(tester, size: const Size(360, 640));
-      await tester.longPressAt(tester.getCenter(find.text('Picture')) - const Offset(0, 35));
-      await _run(tester, 400);
-      await tester.tap(find.text('All buttons'));
-      await _run(tester, 1200);
-      await _pick(tester, 'Guide');
-      BoardCell? cell;
-      for (var t = 0; t < 400 && cell == null; t += 16) {
-        await tester.pump(_frame);
-        if (_editorIsOpen) cell = _cell(tester, 'guide');
-      }
-      final page = find.text('Swap Picture', skipOffstage: false);
-      while (cell!.swap.value == 0) {
-        expect(cell.name!.text, 'Picture');
-        await tester.pump(_frame);
-      }
-      final low = _onScreen(tester, cell.center).dy + cell.size.value / 2;
-      expect(low, lessThan(640 - 48));
-      expect(page.evaluate().isEmpty || tester.getTopLeft(page).dy > low, isTrue);
-      await _run(tester, 100);
-      expect(cell.name!.text, 'Guide');
-      await _run(tester, 900);
-      await settle(tester);
-      expect(_saved(prefs, tv).bottom.single, contains('guide'));
-      await unmount(tester);
-    });
-
-    testWidgets('opens on a button without a hold of its own, and only then sends nothing', (tester) async {
+  group('holding a button', () {
+    testWidgets('picks it up where it is, and letting go leaves the editor with nothing changed or sent', (
+      tester,
+    ) async {
       final (client, prefs, tv) = await _remote(tester);
       final ticks = _ticks(tester);
-      // Let go just before it opens: one command
-      var gesture = await tester.startGesture(tester.getCenter(control('Screen Off')));
-      await tester.pump(const Duration(milliseconds: 450));
-      await gesture.up();
+      // A tap is sent the moment the finger lifts
+      await tester.tap(_control('Screen Off'));
+      expect(client.screenOffCalls, 1);
       await _run(tester, 300);
-      expect(client.screenOffCalls, 1);
-      expect(find.byType(HoldMenu), findsNothing);
+      client.screenOffCalls = 0;
+      ticks.clear();
 
-      gesture = await tester.startGesture(tester.getCenter(control('Keyboard')));
-      await tester.pump(const Duration(milliseconds: 550));
-      await gesture.up();
-      await _run(tester, 400);
-      expect(find.byType(HoldMenu), findsOneWidget);
-      expect(find.text('Edit whole remote'), findsOneWidget);
-      expect(find.text('Guide'), findsOneWidget);
-      expect(ticks, contains('HapticFeedbackType.heavyImpact'));
+      final disc = find.descendant(of: _control('Screen Off'), matching: find.byType(PointerRipple));
+      final scale = find.descendant(of: _control('Screen Off'), matching: find.byType(ScaleTransition));
+      final gesture = await tester.startGesture(tester.getCenter(_control('Screen Off')));
+      var was = 1.0;
+      for (var t = 0; t < 496; t += 16) {
+        await tester.pump(_frame);
+        was = tester.widget<ScaleTransition>(scale).scale.value;
+      }
+      expect(_editorIsOpen, isFalse);
+      final before = tester.getRect(disc);
+      await tester.pump(_frame);
+      // The first frame: one button, where it was and as large as it was
+      final board = _board(tester);
+      expect(board.editing, isTrue);
+      expect(board.dragged, _cell(tester, 'screen_off'));
+      expect(find.byType(BoardLift), findsOneWidget);
+      expect((_at(tester, 'screen_off') - tester.getCenter(_control('Screen Off'))).distance, lessThan(0.5));
+      expect(_drawn(tester, 'screen_off').width, closeTo(before.width, 4));
+      expect(_drawn(tester, 'screen_off').width / 56, closeTo(was, 0.08));
+      expect(_cell(tester, 'screen_off').glow.value, greaterThan(0.5), reason: 'the ripple goes over');
+      expect(tester.widget<Visibility>(find.ancestor(of: disc, matching: find.byType(Visibility)).first).visible, isFalse);
+      expect(ticks, ['HapticFeedbackType.heavyImpact']);
 
-      // The tap that closes it presses nothing under it
-      await tester.tapAt(tester.getCenter(control('Screen Off')));
-      await _run(tester, 400);
-      expect(find.byType(HoldMenu), findsNothing);
-      expect(client.screenOffCalls, 1);
-
-      await tester.longPress(control('Keyboard'));
-      await _run(tester, 400);
-      await tester.tap(find.text('Guide'));
-      await tester.pump(const Duration(milliseconds: 130));
+      var width = _drawn(tester, 'screen_off').width;
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(_frame);
+        final now = _drawn(tester, 'screen_off').width;
+        expect(now, greaterThanOrEqualTo(width - 0.5), reason: 'the press flows into the lift');
+        width = now;
+      }
       await _run(tester, 900);
-      await settle(tester);
-      expect(_saved(prefs, tv).top.single[2], 'guide');
-      expect(find.text('Guide is here now'), findsOneWidget);
-      await tester.tap(find.text('Undo'));
-      await _run(tester, 900);
-      await settle(tester);
+      expect(width, greaterThan(56));
+      final held = _cell(tester, 'screen_off');
+      expect(held.lift.value, closeTo(BoardMotion.lift, 0.01));
+      expect(board.wiggle.value, 0, reason: 'nothing else wiggles while it is held');
+      expect(held.badge.value, 0);
+      expect(_cell(tester, 'home').badge.value, closeTo(1, 0.01));
+      expect(board.marks.keys, contains('plus:top0'));
+
+      await _lift(tester, gesture);
+      await _run(tester, 600);
+      expect(board.editing, isTrue);
+      expect(board.dragged, isNull);
+      expect(held.lift.value, 1);
+      expect(board.changed, isFalse);
       expect(_saved(prefs, tv), ButtonLayout.defaults);
-
-      await tester.longPress(control('Keyboard'));
-      await _run(tester, 400);
-      await tester.tap(find.text('Remove'));
-      await tester.pump(const Duration(milliseconds: 130));
-      await _run(tester, 900);
-      await settle(tester);
-      expect(_saved(prefs, tv).top.single, ['power', 'touchpad', 'play_pause']);
-      expect(find.text('Keyboard removed'), findsOneWidget);
+      expect(_sent(client), isEmpty);
+      expect(find.textContaining('Swap '), findsNothing);
+      expect(ticks, ['HapticFeedbackType.heavyImpact']);
+      expect(board.wiggle.value, 1);
+      await _done(tester);
+      expect(_editorIsOpen, isFalse);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.text('Remote changed'), findsNothing);
       await unmount(tester);
     });
 
-    testWidgets('never for Back, and never takes the only Power away', (tester) async {
-      await _remote(tester);
-      await tester.longPress(control('Back'));
-      await _run(tester, 300);
-      expect(find.byType(HoldMenu), findsNothing);
-      // No blaster here, so Power has no hold of its own
-      await tester.longPress(control('Power'));
-      await _run(tester, 400);
-      expect(find.byType(HoldMenu), findsOneWidget);
-      expect(find.text('Remove'), findsNothing);
-      expect(find.text('All buttons'), findsNothing);
-      await tester.tap(find.text('Edit whole remote'));
-      await tester.pump(const Duration(milliseconds: 130));
-      await _run(tester, 900);
+    testWidgets('drags Keyboard to between Picture and Numpad in one gesture', (tester) async {
+      final (client, prefs, tv) = await _remote(tester);
+      final picture = tester.getCenter(_control('Picture Mode'));
+      final numpad = tester.getCenter(_control('Numpad'));
+      final (gesture, from) = await _hold(tester, 'Keyboard');
+      final board = _board(tester);
+      final to = Offset((picture.dx + numpad.dx) / 2, picture.dy + BoardMotion.rise);
+      // Under the finger all the way, on to the next frame after the hold
+      await _carry(tester, gesture, from, to);
+      expect((_at(tester, 'keyboard') - (to - const Offset(0, BoardMotion.rise))).distance, lessThan(1));
+      expect(board.target, isA<DropInRow>());
+      expect(_at(tester, 'picture').dx, lessThan(_at(tester, 'keyboard').dx));
+      expect(_at(tester, 'numpad').dx - _at(tester, 'picture').dx, greaterThan(numpad.dx - picture.dx));
+      await _lift(tester, gesture);
+      await _run(tester, 600);
+      expect(board.editing, isTrue);
+      expect(_saved(prefs, tv).bottom.single, ['screen_off', 'picture', 'keyboard', 'numpad', 'colors', 'sound']);
+      expect(_saved(prefs, tv).top.single, ['power', 'touchpad', 'play_pause']);
+      expect(_sent(client), isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('in a full row trades, and round the dial leaves its place', (tester) async {
+      final (client, prefs, tv) = await _remote(tester, layout: _custom);
+      var (gesture, from) = await _hold(tester, 'Numpad');
+      expect(_board(tester).dragged!.button.id, 'numpad');
+      final sound = _at(tester, 'sound') + const Offset(0, 12);
+      await _carry(tester, gesture, from, sound);
+      expect(_board(tester).target, isA<DropInRow>());
+      await _lift(tester, gesture);
+      // The row it came from is not full while it is in the air, so the others slide
+      expect(_saved(prefs, tv).bottom.single, ['screen_off', 'picture', 'colors', 'sound', 'numpad', 'subtitles']);
+      await _done(tester);
+
+      (gesture, from) = await _hold(tester, 'Input Source');
+      expect(_board(tester).dragged!.button.id, 'input');
+      await _carry(tester, gesture, from, _at(tester, 'guide') + const Offset(30, 12));
+      await _lift(tester, gesture);
+      expect(_saved(prefs, tv).dial[2], '');
+      expect(_saved(prefs, tv).top.single, contains('input'));
+      expect(_sent(client), isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('is put back by a second finger, the app being left or a cancelled touch', (tester) async {
+      final (client, prefs, tv) = await _remote(tester);
+      final picture = tester.getCenter(_control('Picture Mode'));
+      for (final way in ['finger', 'app', 'cancel']) {
+        final (gesture, from) = await _hold(tester, 'Keyboard');
+        final board = _board(tester);
+        final home = _cell(tester, 'keyboard');
+        await _carry(tester, gesture, from, picture);
+        expect(board.target, isNot(isA<DropHome>()), reason: way);
+        if (way == 'finger') {
+          final other = await tester.startGesture(_at(tester, 'sound'), pointer: 9);
+          await _run(tester, 200);
+          await other.up();
+        } else if (way == 'app') {
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          await tester.pump(_frame);
+          tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        } else {
+          await gesture.cancel();
+        }
+        await _run(tester);
+        expect(board.dragged, isNull, reason: way);
+        expect(board.editing, isTrue, reason: way);
+        expect(board.changed, isFalse, reason: way);
+        expect(home.x.value, home.x.target, reason: way);
+        expect(home.lift.value, 1, reason: way);
+        // The finger that held it no longer has a say
+        if (way != 'cancel') {
+          await gesture.moveTo(from);
+          await gesture.moveTo(picture);
+          await _run(tester, 200);
+          expect(board.dragged, isNull, reason: way);
+          await gesture.up();
+        }
+        await _run(tester, 600);
+        expect(find.textContaining('Swap '), findsNothing, reason: way);
+        await _done(tester);
+        expect(_saved(prefs, tv), ButtonLayout.defaults, reason: way);
+      }
+      expect(_sent(client), isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('with a finger already down on another button picks nothing up, and sends nothing', (tester) async {
+      final (client, _, _) = await _remote(tester);
+      final first = await tester.startGesture(tester.getCenter(_control('Keyboard')));
+      await tester.pump(const Duration(milliseconds: 100));
+      final second = await tester.startGesture(tester.getCenter(_control('Screen Off')), pointer: 9);
+      await tester.pump(const Duration(milliseconds: 401));
       expect(_board(tester).editing, isTrue);
+      expect(_board(tester).dragged, isNull);
+      await second.up();
+      await first.up();
+      await _run(tester, 900);
+      expect(_sent(client), isEmpty);
       await _done(tester);
       await unmount(tester);
+    });
+
+    testWidgets('moved before the long press, it is as it always was', (tester) async {
+      final (client, _, _) = await _remote(tester);
+      final gesture = await tester.startGesture(tester.getCenter(_control('Screen Off')));
+      await tester.pump(const Duration(milliseconds: 300));
+      await gesture.moveBy(const Offset(0, 60));
+      await _run(tester, 600);
+      await gesture.up();
+      await _run(tester, 300);
+      expect(_editorIsOpen, isFalse);
+      expect(_sent(client), isEmpty);
+      // Let go just before it takes: one command
+      final late = await tester.startGesture(tester.getCenter(_control('Screen Off')));
+      await tester.pump(const Duration(milliseconds: 450));
+      await late.up();
+      await _run(tester, 300);
+      expect(_editorIsOpen, isFalse);
+      expect(client.screenOffCalls, 1);
+      await unmount(tester);
+    });
+
+    testWidgets('Back keeps its own hold, and so do Menu and Touchpad wherever they sit', (tester) async {
+      final (client, _, _) = await _remote(
+        tester,
+        layout: _layout(
+          top: [
+            ['power', 'menu', 'keyboard', 'play_pause', 'back'],
+          ],
+          dial: ['home', 'mute', 'input', 'guide', 'media', 'touchpad'],
+        ),
+      );
+      for (final label in ['Back', 'Settings']) {
+        await tester.longPress(_control(label));
+        await _run(tester, 300);
+        expect(_editorIsOpen, isFalse, reason: label);
+      }
+      expect(client.pressedKeys, ['EXIT', 'HOME']);
+      final pad = find.byType(TouchpadButton);
+      final held = await tester.startGesture(tester.getCenter(pad));
+      await _run(tester, 900);
+      expect(_editorIsOpen, isFalse);
+      await held.up();
+      await unmount(tester);
+    });
+
+    testWidgets('holds Power where it has no hold of its own: it moves, and never goes', (tester) async {
+      final (client, prefs, tv) = await _remote(tester);
+      final (gesture, from) = await _hold(tester, 'Power');
+      final board = _board(tester);
+      expect(board.dragged!.button.id, 'power');
+      await _carry(tester, gesture, from, const Offset(200, 60));
+      await _lift(tester, gesture);
+      expect(board.layout, ButtonLayout.defaults);
+      expect(board.canRemove(_cell(tester, 'power')), isFalse);
+      expect(_cell(tester, 'power').badge.value, 0);
+      await _drag(tester, _at(tester, 'power'), _at(tester, 'touchpad') + const Offset(30, 12));
+      expect(_saved(prefs, tv).top.single[1], 'power');
+      expect(_sent(client), isEmpty);
+      await unmount(tester);
+    });
+
+    testWidgets('Back right after an unwanted hold leaves without a message', (tester) async {
+      await _remote(tester);
+      final (gesture, _) = await _hold(tester, 'Keyboard');
+      await _lift(tester, gesture);
+      await tester.binding.handlePopRoute();
+      await _run(tester, 700);
+      await settle(tester);
+      expect(_editorIsOpen, isFalse);
+      expect(find.text('Remote changed'), findsNothing);
+      expect(find.text('Undo'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('on a small phone the page stays where it was scrolled to', (tester) async {
+      await _remote(tester, size: const Size(360, 640), textScale: 1.5);
+      final scroll = tester.widget<SingleChildScrollView>(find.byType(SingleChildScrollView).first).controller!;
+      expect(scroll.position.maxScrollExtent, greaterThan(20));
+      scroll.jumpTo(scroll.position.maxScrollExtent);
+      await tester.pump();
+      final was = scroll.offset;
+      final (gesture, from) = await _hold(tester, 'Screen Off');
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(_frame);
+        expect(scroll.offset, was, reason: 'frame $i');
+      }
+      expect((_at(tester, 'screen_off') - (from - const Offset(0, BoardMotion.rise))).distance, lessThan(1));
+      await _lift(tester, gesture);
+      expect(scroll.offset, was);
+      await _done(tester);
+      await unmount(tester);
+    });
+
+    testWidgets('a screen reader opens the editor on that button', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final focused = <int>[];
+      tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(SystemChannels.accessibility, (
+        message,
+      ) async {
+        final data = message! as Map<Object?, Object?>;
+        if (data['type'] == 'focus') focused.add(data['nodeId']! as int);
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockDecodedMessageHandler<Object?>(
+          SystemChannels.accessibility,
+          null,
+        ),
+      );
+      final (client, _, _) = await _remote(tester);
+      final node = tester.getSemantics(_control('Keyboard'));
+      expect(node.hintOverrides?.onLongPressHint, 'Edit remote');
+      final actions = [
+        for (final id in node.getSemanticsData().customSemanticsActionIds ?? <int>[])
+          CustomSemanticsAction.getAction(id)!.label,
+      ];
+      expect(actions, contains('Edit remote'));
+      node.owner!.performAction(node.id, ui.SemanticsAction.longPress);
+      await tester.pump();
+      await _run(tester, 900);
+      expect(_board(tester).editing, isTrue);
+      expect(_board(tester).dragged, isNull);
+      expect(focused, hasLength(1));
+      SemanticsNode? target;
+      bool visit(SemanticsNode n) {
+        if (n.id == focused.single) target = n;
+        n.visitChildren(visit);
+        return true;
+      }
+
+      visit(tester.renderObject(find.byType(BoardSurface)).owner!.semanticsOwner!.rootSemanticsNode!);
+      expect(target!.label, startsWith('Keyboard, top row'));
+      expect(_sent(client), isEmpty);
+      await _done(tester);
+      await unmount(tester);
+      semantics.dispose();
     });
   });
 
@@ -942,7 +1186,7 @@ void main() {
     // A hold is only a slow tap
     await tester.longPress(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Screen Off'));
     await _run(tester, 300);
-    expect(find.byType(HoldMenu), findsNothing);
+    expect(_editorIsOpen, isFalse);
     expect(client.screenOffCalls, 1);
     await tester.tap(find.text('LG TV'));
     await settle(tester);
@@ -1208,28 +1452,6 @@ void main() {
     expect(board.target, isA<DropInRow>());
     await gesture.up();
     await _run(tester);
-    await _done(tester);
-    await unmount(tester);
-  });
-
-  testWidgets('the editor takes over from the hold menu without a flash', (tester) async {
-    await _remote(tester);
-    await tester.longPress(find.byWidgetPredicate((w) => w is Semantics && w.properties.label == 'Keyboard'));
-    await _run(tester, 600);
-    await tester.tap(find.text('Edit whole remote'));
-    while (!_editorIsOpen) {
-      await tester.pump(const Duration(milliseconds: 8));
-    }
-    // The menu fades while the editor comes in, and the dial stays as dark as it was
-    expect(find.byType(HoldMenu), findsOneWidget);
-    for (var i = 0; i < 25; i++) {
-      final menu = tester.stateList<HoldMenuState>(find.byType(HoldMenu)).firstOrNull?.veil ?? 0;
-      final dark = 1 - (1 - menu) * (1 - _board(tester).veilLevel.value);
-      expect(dark, inInclusiveRange(0.52, 0.66), reason: 'frame $i');
-      await tester.pump(const Duration(milliseconds: 8));
-    }
-    expect(find.byType(HoldMenu), findsNothing);
-    await _run(tester, 800);
     await _done(tester);
     await unmount(tester);
   });

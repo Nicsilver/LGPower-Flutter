@@ -74,6 +74,9 @@ class BoardCell {
   final press = Anim.scale(1);
   final swap = Anim.alpha(1);
 
+  /// What is left of the ripple a held button had on the remote.
+  final glow = Anim.alpha(0);
+
   NameText? name;
   double nameGap = 5;
   Size nameBox = Size.zero;
@@ -100,7 +103,7 @@ class BoardCell {
   final transform = Matrix4.identity();
   final nameTransform = Matrix4.identity();
 
-  late final anims = [x, y, size, pop, alpha, nameAlpha, badge, lift, ring, trade, press, swap];
+  late final anims = [x, y, size, pop, alpha, nameAlpha, badge, lift, ring, trade, press, swap, glow];
 
   Offset get center => Offset(x.value, y.value);
 
@@ -131,7 +134,7 @@ class BoardCell {
 
   /// Repaints what has changed since the last frame, and nothing else.
   void refresh(double outline, double back) {
-    final face = (size.value, outline, ring.value, trade.value, badge.value, swap.value, back);
+    final face = (size.value, outline, ring.value, trade.value, badge.value, swap.value, glow.value, back);
     if (face != _painted) {
       _painted = face;
       this.face.ping();

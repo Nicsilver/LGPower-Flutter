@@ -5,7 +5,7 @@ library;
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/gestures.dart' show VelocityTracker, PointerDeviceKind;
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 
@@ -40,9 +40,6 @@ abstract class BoardHost {
   /// The room the line under "More rows" takes.
   double get warningHeight;
 
-  /// How dark a closing hold menu still has the board under it.
-  double get menuVeil;
-
   /// Stores [layout] as soon as it is so, without touching the remote.
   void persist(ButtonLayout layout);
 
@@ -75,7 +72,7 @@ enum BoardMode {
   /// The editor, with all its controls.
   edit,
 
-  /// One change from the hold menu or Undo, played over the plain remote.
+  /// One change from Undo, played over the plain remote.
   change,
 
   /// On the way back to the plain remote.
@@ -223,6 +220,15 @@ class BoardController extends ChangeNotifier {
   _Drag? _drag;
   BoardCell? get dragged => _drag?.cell;
 
+  // The finger that held a button on the remote. The gesture that saw it there
+  // is over, so the drag follows it through the router every pointer takes
+  int? _heldPointer;
+  Offset _heldFrom = Offset.zero;
+  bool _heldMoved = false;
+
+  /// The button a screen reader is to land on, by its key.
+  int? focus;
+
   /// The last one picked up, drawn above whatever else is in the air.
   BoardCell? top;
   DropTarget? get target => _drag?.target;
@@ -359,10 +365,7 @@ class BoardController extends ChangeNotifier {
     titleLevel.value = _title.value.clamp(0, 1);
     headerLevel.value = _header.value.clamp(0, 1);
     footerLevel.value = _footerAlpha.value.clamp(0, 1);
-    // Together with what a closing menu still adds, it is as dark as it should be
-    final under = host.menuVeil;
-    final veil = (_veil.value * keep).clamp(0.0, 1.0);
-    veilLevel.value = veil <= under ? 0 : 1 - (1 - veil) / (1 - under);
+    veilLevel.value = (_veil.value * keep).clamp(0.0, 1.0);
     dialShift.value = _dial.value;
     shortcutShift.value = _shortcuts.value;
     footerTop.value = _footer.value;
@@ -392,8 +395,6 @@ class BoardController extends ChangeNotifier {
     final still = reduce;
     _title.fade(0, now);
     _header.fade(1, now, delay: still ? 0 : BoardMotion.headerDelay);
-    // On from where a closing hold menu has it
-    _veil.jump(host.menuVeil);
     _veil.fade(BoardMotion.veil, now);
     _outline.fade(1, now);
     _footerAlpha.fade(1, now, delay: still ? 0 : BoardMotion.marksDelay);
@@ -803,15 +804,14 @@ class BoardController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// A change from the hold menu or Undo, played over the plain remote [after]
-  /// the list no longer covers it.
-  void change(ButtonLayout next, {double after = 0}) {
+  /// A change from Undo, played over the plain remote.
+  void change(ButtonLayout next) {
     final removed = next.ids.length < layout.ids.length;
     final added = next.ids.length > layout.ids.length;
     apply(
       next,
-      moveDelay: after + (removed ? BoardMotion.closeUpDelay : 0),
-      popDelay: after + (added ? BoardMotion.popDelay : 0),
+      moveDelay: removed ? BoardMotion.closeUpDelay : 0,
+      popDelay: added ? BoardMotion.popDelay : 0,
     );
   }
 
@@ -1052,8 +1052,9 @@ class BoardController extends ChangeNotifier {
   }
 
   /// [down] is where the finger came down and [at] where it is, both on the
-  /// board.
-  bool pickUp(int key, Offset down, Offset at, Offset global) {
+  /// board. [held] is the size the button was drawn at where it was held, which
+  /// the lift goes on from.
+  bool pickUp(int key, Offset down, Offset at, Offset global, {double? held}) {
     final cell = cells[key];
     if (!editing || _picking || _drag != null || cell == null || cell.exiting) return false;
     final drag = _drag = _Drag(cell, cell.pos, layout, cell.center - down)
@@ -1064,7 +1065,13 @@ class BoardController extends ChangeNotifier {
     final still = reduce;
     drag.dx.jump(down.dx - at.dx);
     drag.dy.jump(down.dy - at.dy);
+    if (held != null) {
+      cell.lift.jump(held);
+      cell.glow.jump(1);
+      cell.glow.fade(0, now, length: BoardMotion.pressOut);
+    }
     if (still) {
+      cell.lift.fade(1, now);
       drag.dx.jump(0);
       drag.dy.jump(-BoardMotion.rise);
     } else {
@@ -1085,12 +1092,52 @@ class BoardController extends ChangeNotifier {
     cell.press.jump(1);
     _follow(drag);
     wiggle.to(0, now, BoardMotion.wiggleOut);
-    Haptics.medium();
+    // A hold has already been felt
+    if (held == null) Haptics.medium();
     _retargetMarks(places, move: BoardMotion.settle);
     _wake();
     _paint();
     notifyListeners();
     return true;
+  }
+
+  Offset _onBoard(Offset global) {
+    final root = host.root!.findRenderObject()! as RenderBox;
+    return root.globalToLocal(global) + Offset(0, host.scroll.hasClients ? host.scroll.offset : 0);
+  }
+
+  /// A button held on the remote comes up under the finger that held it, which
+  /// drags it on from there. [scale] is how large it was drawn there.
+  void takeOver(int key, {required int pointer, required Offset global, required double scale}) {
+    final at = _onBoard(global);
+    if (!pickUp(key, at, at, global, held: scale)) return;
+    _heldPointer = pointer;
+    _heldFrom = global;
+    _heldMoved = false;
+    GestureBinding.instance.pointerRouter.addGlobalRoute(_heldEvent);
+  }
+
+  void _heldEvent(PointerEvent event) {
+    if (event.pointer != _heldPointer) {
+      // A second finger puts it back
+      if (event is PointerDownEvent) cancelDrag();
+      return;
+    }
+    if (event is PointerMoveEvent) {
+      _heldMoved |= (event.position - _heldFrom).distance > BoardMotion.slop;
+      dragTo(_onBoard(event.position), event.position, event.timeStamp);
+    } else if (event is PointerUpEvent) {
+      // Never moved: it goes back where it was, and the editor stays
+      _heldMoved ? drop() : cancelDrag();
+    } else if (event is PointerCancelEvent) {
+      cancelDrag();
+    }
+  }
+
+  void _letGoOfHeld() {
+    if (_heldPointer == null) return;
+    _heldPointer = null;
+    GestureBinding.instance.pointerRouter.removeGlobalRoute(_heldEvent);
   }
 
   void _follow(_Drag drag) {
@@ -1370,6 +1417,7 @@ class BoardController extends ChangeNotifier {
   }
 
   void _land(_Drag drag, DropTarget target, {bool jump = false}) {
+    _letGoOfHeld();
     _drag = null;
     final cell = drag.cell;
     final now = _clock;
@@ -1489,6 +1537,7 @@ class BoardController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _letGoOfHeld();
     _idle?.cancel();
     _rest?.cancel();
     _ticker.dispose();

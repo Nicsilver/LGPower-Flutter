@@ -292,13 +292,6 @@ class _Sheet extends StatefulWidget {
 }
 
 class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBindingObserver {
-  late final _veil = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 120),
-    reverseDuration: const Duration(milliseconds: 240),
-    animationBehavior: AnimationBehavior.preserve,
-  );
-
   /// How far a Back gesture or an edge swipe has pulled the page.
   late final _pull = AnimationController.unbounded(vsync: this);
   double _swiped = 0;
@@ -318,7 +311,6 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
     WidgetsBinding.instance.removeObserver(this);
     _route.animation!.removeStatusListener(_status);
     if (!_route.handedOver.value) _route.model.removed();
-    _veil.dispose();
     _pull.dispose();
     super.dispose();
   }
@@ -326,11 +318,6 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
   void _status(AnimationStatus status) {
     // A page that was taken over says nothing about the one now moving
     if (!_route.handedOver.value) _route.model.moving = status.isAnimating;
-    if (status == AnimationStatus.reverse) {
-      _veil.animateBack(0, curve: Curves.decelerate);
-    } else if (_veil.value < 1) {
-      _veil.animateTo(1, curve: Curves.decelerate);
-    }
   }
 
   bool get _canPull => _route.isCurrent && !_route.reduceMotion && !_route.model.typed.value;
@@ -384,14 +371,6 @@ class _SheetState extends State<_Sheet> with TickerProviderStateMixin, WidgetsBi
         builder: (context, constraints) => Stack(
           fit: StackFit.expand,
           children: [
-            // A caller that dims the remote itself would get it twice
-            if (!_route.request.dimmed)
-              IgnorePointer(
-                child: FadeTransition(
-                  opacity: _veil,
-                  child: ColoredBox(color: colors.page.withValues(alpha: BoardMotion.listVeil)),
-                ),
-              ),
             AnimatedBuilder(
               animation: Listenable.merge([animation, _pull, _route.handedOver]),
               child: page,

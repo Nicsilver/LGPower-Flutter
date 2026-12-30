@@ -8,7 +8,6 @@ import 'package:flutter/services.dart' show PredictiveBackEvent;
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../../core/action_finder.dart';
-import '../../core/button_actions.dart';
 import '../../core/button_layout.dart';
 import '../../core/button_store.dart';
 import '../../core/haptics.dart';
@@ -29,7 +28,6 @@ import '../buttons/board_controller.dart';
 import '../buttons/board_motion.dart';
 import '../buttons/board_view.dart';
 import '../buttons/button_picker.dart';
-import '../buttons/hold_menu.dart';
 import '../buttons/slots.dart';
 import '../buttons/undo_bar.dart';
 import '../layouts/layout_host.dart';
@@ -51,6 +49,7 @@ import 'widgets/fill_viewport_page.dart';
 import 'widgets/keyboard_sheet.dart';
 import 'widgets/level_pill.dart';
 import 'widgets/numpad_page.dart';
+import 'widgets/press_scale.dart';
 import 'widgets/remote_corner.dart';
 import 'widgets/shortcuts_row.dart';
 import 'widgets/touchpad_overlay.dart';
@@ -60,21 +59,6 @@ import 'whats_new.dart';
 /// keys.
 enum _SlideRow { none, colors, media }
 
-/// What a hold offers first, then the TV's app shortcuts; the first four not on
-/// the remote already. The same list as the Android app's.
-const _suggestions = ['guide', 'info', 'live_tv', 'subtitles', 'channel_up', 'channel_down', 'exit'];
-
-/// The main remote screen (port spec `port-spec-main-ui.md`): scaffold, main
-/// column, header overlay, numpad page swap and colour/media-row swap.
-/// Everything else (connection/volume/brightness state, the wake sequence,
-/// the pointer gesture machine) lives in [RemoteController] /
-/// [TouchpadController].
-///
-/// [client]/[prefs]/[heal] are optional so tests can inject fakes directly;
-/// production call sites construct this with no arguments (after Setup, and
-/// from `lib/main.dart`'s initial route), so a missing pair is resolved by
-/// loading them the same way `main()` does before the first frame that needs
-/// them.
 class MainScreen extends StatefulWidget {
   const MainScreen({super.key, this.client, this.prefs, this.heal}) : pictureOf = null;
 
@@ -146,8 +130,8 @@ class _MainScreenState extends State<MainScreen>
   // Resolved once at bootstrap; without a blaster nothing in the UI mentions IR
   bool _hasIrEmitter = false;
 
-  // The button editor and the hold menu. The board lies over the full remote
-  // while either changes it
+  // The button editor. The board lies over the full remote while it, or an Undo,
+  // changes it
   BoardController? _board;
   late final _boardHost = _BoardHost(this);
 
@@ -162,7 +146,6 @@ class _MainScreenState extends State<MainScreen>
   Object? _measuredFor;
   final _note = ValueNotifier<UndoNote?>(null);
   String? _noteTv;
-  final _menus = <_Menu>[];
   bool _editPending = false;
   bool _listOpen = false;
   Timer? _listAhead;
@@ -585,7 +568,7 @@ class _MainScreenState extends State<MainScreen>
   }
 
   // ---------------------------------------------------------------------
-  // The button editor and the hold menu
+  // The button editor
   // ---------------------------------------------------------------------
 
   bool get _canEdit => _ready && widget.pictureOf == null && ButtonStore.editingOn(_controller.prefs);
@@ -662,8 +645,25 @@ class _MainScreenState extends State<MainScreen>
     });
   }
 
+  /// A button held on the remote: the editor arrives with it already picked up.
+  void _editByHold(ButtonPos pos, LayoutButton button, HeldPress? held) {
+    if (!_canEdit || _board != null || _tourRunning) return;
+    Haptics.heavy();
+    // A colour or media row, and the arrows over a pad, go in the same frame
+    if (_slideRow != _SlideRow.none || _dpadSwapped) _showFullRemote();
+    _note.value = null;
+    _startBoard(editing: true);
+    final board = _board;
+    if (board == null) return;
+    board.focus = button.key;
+    // With a second finger down nothing is picked up
+    if (held != null && _fingers <= 1) {
+      board.takeOver(button.key, pointer: held.pointer, global: held.position, scale: held.scale);
+    }
+  }
+
   /// Plays a change over the remote, or into the editor if it is open.
-  void _change(ButtonLayout next, {double popDelay = 0, double after = 0}) {
+  void _change(ButtonLayout next, {double popDelay = 0}) {
     final board = _board;
     if (board != null && board.editing) {
       board.apply(next, popDelay: popDelay);
@@ -673,7 +673,7 @@ class _MainScreenState extends State<MainScreen>
       if (_layout != RemoteLayout.full) return;
       _startBoard(editing: false);
     }
-    _board?.change(next, after: after);
+    _board?.change(next);
   }
 
   void _say(String text, ButtonLayout undoTo) {
@@ -790,17 +790,6 @@ class _MainScreenState extends State<MainScreen>
     child: child,
   );
 
-  void _onHold(ButtonPos pos, LayoutButton button) {
-    if (!_canEdit || _board != null) return;
-    final layout = _controller.buttons;
-    final spot = _places(layout).of(button.key);
-    if (spot == null) return;
-    final scrolled = _scroll.hasClients ? _scroll.offset : 0.0;
-    Haptics.heavy();
-    setState(() => _menus.add(_Menu(pos, button, layout, spot.center - Offset(0, scrolled), spot.disc)));
-    _prepareList(const Duration(milliseconds: 400));
-  }
-
   // Built once things are still, so that the first opening of the list does not
   // stutter
   void _prepareList(Duration after) {
@@ -821,96 +810,6 @@ class _MainScreenState extends State<MainScreen>
     });
   }
 
-  Widget _holdMenu(_Menu menu) {
-    final finder = _finder(menu.layout);
-    final action = _resolve(finder, menu.button.id).action;
-    final power = menu.button.id == ButtonActions.power;
-    // The only Power can move but never go
-    final only = power && menu.layout.ids.where((id) => id == ButtonActions.power).length == 1;
-    final onRemote = menu.layout.ids.toSet();
-    void close() => unawaited(menu.key.currentState?.close() ?? Future<void>.value());
-    String name(ButtonLayout next, String id) => _resolve(_finder(next), id).action.name;
-
-    return Positioned.fill(
-      key: ValueKey(menu),
-      child: HoldMenu(
-        key: menu.key,
-        center: menu.center,
-        disc: menu.disc,
-        title: action.name,
-        suggestions: [
-          for (final id in _suggestions)
-            if (!onRemote.contains(id)) ?ButtonActions.find(id, hasIr: _hasIrEmitter),
-          for (final app in _controller.shortcuts)
-            if (!onRemote.contains('${ButtonActions.appPrefix}${app.id}')) ButtonActions.app(app.id, app.title),
-        ].take(4).toList(),
-        look: _look(AppTheme.of(context)),
-        reduceMotion: _reduceMotion,
-        onSwap: only
-            ? null
-            : (picked) {
-                close();
-                // An app is stored with its title, to be named by before the TV is asked
-                final title = picked.id.startsWith(ButtonActions.appPrefix) ? picked.name : null;
-                final next = menu.layout.replace(menu.pos, picked.id, title);
-                _change(next);
-                _say('${picked.name} is here now', menu.layout);
-              },
-        onAll: only
-            ? null
-            : () {
-                close();
-                _swapFromList(menu.layout, menu.pos, menu.button.id);
-              },
-        onEdit: () {
-          close();
-          unawaited(_openEditor());
-        },
-        onRemove: power
-            ? null
-            : () {
-                close();
-                final gone = name(menu.layout, menu.button.id);
-                _change(menu.layout.remove(menu.pos));
-                _say('$gone removed', menu.layout);
-              },
-        onClosing: () => setState(() {}),
-        onGone: () => setState(() => _menus.remove(menu)),
-      ),
-    );
-  }
-
-  void _swapFromList(ButtonLayout before, ButtonPos pos, String current) {
-    var next = before;
-    unawaited(
-      _openList(
-        PickSwap(current),
-        onRemote: () => next.ids,
-        onPick: (id, [name]) {
-          next = before.replace(pos, id, name);
-          Haptics.light();
-          return PickResult.landed;
-        },
-        onClosing: () {
-          if (identical(next, before) || !mounted) return;
-          // The swap plays once the list has uncovered the button
-          final spot = _places(next).at(pos);
-          if (spot != null && _scroll.hasClients) {
-            // Clear of the message, while the list still covers the remote
-            final end = _scroll.position.viewportDimension - MediaQuery.viewPaddingOf(context).bottom - 48;
-            final low = spot.center.dy + spot.disc / 2 + 24 - end;
-            if (low > _scroll.offset) _scroll.jumpTo(math.min(low, _scroll.position.maxScrollExtent));
-          }
-          final y = (spot?.center.dy ?? 0) - (_scroll.hasClients ? _scroll.offset : 0);
-          _change(next, after: BoardMotion.pagePast(y / _spec!.height));
-          final picked = next.at(pos);
-          if (picked != null) _say('${_resolve(_finder(next), picked).action.name} is here now', before);
-        },
-        onClosed: () {},
-      ),
-    );
-  }
-
   Future<void> _openList(
     PickMode mode, {
     required List<String> Function() onRemote,
@@ -918,7 +817,6 @@ class _MainScreenState extends State<MainScreen>
     required VoidCallback onClosing,
     required VoidCallback onClosed,
     VoidCallback? onUndo,
-    bool dimmed = false,
   }) async {
     if (_listOpen) return;
     _listOpen = true;
@@ -947,7 +845,6 @@ class _MainScreenState extends State<MainScreen>
           hasIr: _hasIrEmitter,
           onApps: (apps) => _controller.setInstalledApps(tv, apps),
           onUndo: onUndo,
-          dimmed: dimmed,
         ),
       );
     } finally {
@@ -965,7 +862,7 @@ class _MainScreenState extends State<MainScreen>
       MediaQuery.disableAnimationsOf(context);
 
   /// Over the remote, from the bottom up: the editor's header, the button in the
-  /// air, a shield against other fingers, the hold menu and the message.
+  /// air, a shield against other fingers and the message.
   List<Widget> _boardLayers(ThemeConfig theme) {
     final board = _board;
     final bar = MediaQuery.viewPaddingOf(context).bottom;
@@ -999,7 +896,6 @@ class _MainScreenState extends State<MainScreen>
             ),
           ),
         ),
-      for (final menu in _menus) _holdMenu(menu),
       Positioned(
         key: const ValueKey('message'),
         left: 16,
@@ -1011,14 +907,10 @@ class _MainScreenState extends State<MainScreen>
     ];
   }
 
-  // Back: the menu first, then a button in the air, then the editor
-  bool get _backIsOurs => (_menus.isNotEmpty && !_menus.last.closing) || (_board?.editing ?? false);
+  // Back: a button in the air first, then the editor
+  bool get _backIsOurs => _board?.editing ?? false;
 
   void _back() {
-    if (_menus.isNotEmpty && !_menus.last.closing) {
-      unawaited(_menus.last.key.currentState?.close() ?? Future<void>.value());
-      return;
-    }
     final board = _board;
     if (board == null || !board.editing) return;
     if (board.dragged != null) {
@@ -1041,21 +933,14 @@ class _MainScreenState extends State<MainScreen>
   @override
   void handleUpdateBackGestureProgress(PredictiveBackEvent backEvent) {
     _backProgress = const Cubic(0, 0, 0, 1).transform(backEvent.progress.clamp(0, 1));
-    if (_menus.isNotEmpty && !_menus.last.closing) {
-      _menus.last.key.currentState?.previewBack(_backProgress);
-    } else if (_board?.dragged == null) {
-      _board?.previewBack(_backProgress);
-    }
+    if (_board?.dragged == null) _board?.previewBack(_backProgress);
   }
 
   @override
   void handleCommitBackGesture() => _back();
 
   @override
-  void handleCancelBackGesture() {
-    _menus.lastOrNull?.key.currentState?.cancelBack();
-    _board?.cancelBack();
-  }
+  void handleCancelBackGesture() => _board?.cancelBack();
 
   // ---------------------------------------------------------------------
   // Layouts
@@ -1438,7 +1323,8 @@ class _MainScreenState extends State<MainScreen>
       // The default is drawn as it always was, without any of this
       plan: layout.sameIds(ButtonLayout.defaults) ? null : _places(layout),
       hidden: _board != null,
-      onMenu: _canEdit ? _onHold : null,
+      onEdit: _canEdit ? _editByHold : null,
+      live: () => _board == null,
       riseOnHold: !_reduceMotion,
       resolve: (id) => _resolve(finder, id),
       actions: _ScreenActions(this),
@@ -1752,20 +1638,6 @@ class _MainScreenState extends State<MainScreen>
   }
 }
 
-/// One hold menu, kept until it has faded away.
-class _Menu {
-  _Menu(this.pos, this.button, this.layout, this.center, this.disc);
-
-  final ButtonPos pos;
-  final LayoutButton button;
-  final ButtonLayout layout;
-  final Offset center;
-  final double disc;
-  final key = GlobalKey<HoldMenuState>();
-
-  bool get closing => key.currentState?.closing ?? false;
-}
-
 /// The screen, as the board over it sees it.
 class _BoardHost implements BoardHost {
   const _BoardHost(this._screen);
@@ -1796,9 +1668,6 @@ class _BoardHost implements BoardHost {
     top: contentTop + _screen._spec!.titleHeight,
     bottom: MediaQuery.viewPaddingOf(_screen.context).bottom,
   );
-
-  @override
-  double get menuVeil => _screen._menus.lastOrNull?.key.currentState?.veil ?? 0;
 
   @override
   double get warningHeight {
@@ -1846,8 +1715,6 @@ class _BoardHost implements BoardHost {
     onClosing: onClosing,
     onClosed: onClosed,
     onUndo: onUndo,
-    // The editor's own veil is already over the remote
-    dimmed: true,
   );
 }
 
