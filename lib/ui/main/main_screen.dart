@@ -72,6 +72,11 @@ const _suggestions = [
   'mute',
   'keyboard',
   'numpad',
+  'channel_list',
+  'picture',
+  'sound',
+  'volume_up',
+  'volume_down',
 ];
 
 /// The main remote screen (port spec `port-spec-main-ui.md`): scaffold, main

@@ -540,9 +540,12 @@ class _MarkPainter extends CustomPainter {
     final count = math.max(10, (2 * math.pi * radius / 9).round());
     final step = 2 * math.pi / count;
     final ring = Rect.fromCircle(center: center, radius: radius - dashes.strokeWidth / 2);
+    // One path, so a ring is one draw call rather than one a dash
+    final path = Path();
     for (var i = 0; i < count; i++) {
-      canvas.drawArc(ring, i * step, step * 0.55, false, dashes);
+      path.addArc(ring, i * step, step * 0.55);
     }
+    canvas.drawPath(path, dashes);
     if (mark.kind == MarkKind.plus || mark.kind == MarkKind.rowPlus) {
       final arm = math.min(7.0, radius * 0.42);
       final cross = Paint()
