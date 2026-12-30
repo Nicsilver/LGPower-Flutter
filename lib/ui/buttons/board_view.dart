@@ -84,7 +84,8 @@ class BoardSurface extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = AppTheme.of(context);
-    final editing = board.editing || board.mode == BoardMode.leaving;
+    final waiting = board.mode == BoardMode.waiting;
+    final editing = waiting || board.editing || board.mode == BoardMode.leaving;
     // Not read out from under the board either, where a tap would reach the TV
     return BlockSemantics(
       child: _KeepEdges(
@@ -100,7 +101,7 @@ class BoardSurface extends StatelessWidget {
             ),
             // Nothing on the remote beneath takes a touch while the board is up
             Positioned.fill(
-              child: board.editing
+              child: board.editing || waiting
                   ? _Touch(board: board, scrolls: scrolls)
                   : const Listener(behavior: HitTestBehavior.opaque),
             ),

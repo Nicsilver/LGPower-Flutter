@@ -28,11 +28,15 @@ class CircleButton extends StatelessWidget {
     this.labelIsRead = true,
     this.circleBuilder,
     this.onHeld,
+    this.onMaybeHeld,
     this.holdRise = false,
   });
 
   /// See [PressScale.onHeld].
   final ValueChanged<HeldPress?>? onHeld;
+
+  /// See [PressScale.onMaybeHeld].
+  final ValueChanged<bool>? onMaybeHeld;
 
   /// Swells back while held, up to the moment the hold takes.
   final bool holdRise;
@@ -82,6 +86,7 @@ class CircleButton extends StatelessWidget {
           onTap: onTap,
           onLongPress: onLongPress,
           onHeld: onHeld,
+          onMaybeHeld: onMaybeHeld,
           holdRise: holdRise,
           pressedScale: pressedScale,
           semanticLabel: semanticLabel,

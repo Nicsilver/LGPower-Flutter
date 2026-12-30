@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/foundation.dart' show listEquals;
+import 'package:flutter/foundation.dart' show ValueListenable, listEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/action_finder.dart';
@@ -52,8 +52,9 @@ class RemoteButtons {
     required this.tourKeys,
     required this.dpadTourKey,
     this.plan,
-    this.hidden = false,
+    this.covered,
     this.onEdit,
+    this.onMaybeEdit,
     this.live,
     this.riseOnHold = true,
   });
@@ -85,11 +86,15 @@ class RemoteButtons {
   /// its buttons.
   final Board? plan;
 
-  /// The buttons keep their room but are not drawn, as the board draws them.
-  final bool hidden;
+  /// While true the buttons keep their room but are not drawn, as the board draws
+  /// them.
+  final ValueListenable<bool>? covered;
 
   /// Holding a button that has no hold job of its own.
   final void Function(ButtonPos pos, LayoutButton button, HeldPress? held)? onEdit;
+
+  /// True while [onEdit] may be on its way.
+  final ValueChanged<bool>? onMaybeEdit;
 
   /// False once the editor has the remote: a finger that was already down on
   /// another button when it arrived must not reach the TV.
@@ -263,11 +268,15 @@ class RemoteButtons {
     cells.add(RemoteSlot(pos, button, key));
     return KeyedSubtree(
       key: key,
-      child: Visibility(
-        visible: !hidden,
-        maintainSize: true,
-        maintainState: true,
-        maintainAnimation: true,
+      child: ValueListenableBuilder(
+        valueListenable: covered ?? const AlwaysStoppedAnimation(false),
+        builder: (context, hidden, child) => Visibility(
+          visible: !hidden,
+          maintainSize: true,
+          maintainState: true,
+          maintainAnimation: true,
+          child: child!,
+        ),
         child: button.id.isEmpty
             ? _emptyPlace(size, labelGap)
             : _button(pos, button, size, labelGap, labelWidth: labelWidth),
@@ -343,6 +352,7 @@ class RemoteButtons {
         onTap: found.unknown ? null : _ifLive(() => action.tap(actions)),
         onLongPress: hold is LongPressHold ? _ifLive(() => hold.run(actions)) : null,
         onHeld: edit == null ? null : (held) => edit(pos, button, held),
+        onMaybeHeld: edit == null ? null : onMaybeEdit,
         child: child,
       );
     }

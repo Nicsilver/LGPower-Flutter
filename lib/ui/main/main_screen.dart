@@ -133,6 +133,15 @@ class _MainScreenState extends State<MainScreen>
   // The button editor. The board lies over the full remote while it, or an Undo,
   // changes it
   BoardController? _board;
+
+  /// The same, built and laid out while a finger rests on a button that may turn
+  /// out to be held: more than the frame of the long press has time for.
+  BoardController? _ahead;
+  String? _aheadTv;
+
+  /// Whether there is a [_board]. What only depends on that listens to it, so a
+  /// board that was built ahead comes up without another build of the remote.
+  final _boardUp = ValueNotifier<bool>(false);
   late final _boardHost = _BoardHost(this);
 
   /// Whose layout the board has: a TV switched to in Settings while it was still
@@ -303,6 +312,8 @@ class _MainScreenState extends State<MainScreen>
     _listAhead?.cancel();
     ButtonPicker.cool();
     _board?.dispose();
+    _ahead?.dispose();
+    _boardUp.dispose();
     _note.dispose();
     _scroll.dispose();
     // The sheet is a route of its own, and the navigator is locked while a screen is disposed
@@ -626,10 +637,36 @@ class _MainScreenState extends State<MainScreen>
     if (_spec == null) return;
     _boardTv = TvStore.activeId(_controller.prefs);
     final old = _board;
-    final board = BoardController(_boardHost, this, _controller.buttons, editing: editing);
-    setState(() => _board = board);
+    final ahead = _ahead;
+    if (editing && ahead != null && _aheadTv == _boardTv && identical(ahead.original, _controller.buttons)) {
+      _board = ahead;
+      _ahead = null;
+      ahead.begin();
+    } else {
+      final board = BoardController(_boardHost, this, _controller.buttons, editing: editing);
+      _forgetAhead();
+      setState(() => _board = board);
+    }
+    _boardUp.value = true;
     if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
     if (editing) _prepareList(const Duration(milliseconds: 700));
+  }
+
+  void _maybeHeld(bool maybe) {
+    if (!maybe) return _forgetAhead();
+    if (!_canEdit || _board != null || _ahead != null || _spec == null || _tourRunning) return;
+    if (_slideRow != _SlideRow.none || _dpadSwapped) return;
+    _aheadTv = TvStore.activeId(_controller.prefs);
+    setState(() {
+      _ahead = BoardController(_boardHost, this, _controller.buttons, editing: true, waiting: true);
+    });
+  }
+
+  void _forgetAhead() {
+    final ahead = _ahead;
+    if (ahead == null || !mounted) return;
+    setState(() => _ahead = null);
+    WidgetsBinding.instance.addPostFrameCallback((_) => ahead.dispose());
   }
 
   // The remote is rebuilt under the board in this frame; the board goes after it
@@ -640,6 +677,7 @@ class _MainScreenState extends State<MainScreen>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _board != board) return;
       setState(() => _board = null);
+      _boardUp.value = false;
       _heldBack = false;
       WidgetsBinding.instance.addPostFrameCallback((_) => board.dispose());
     });
@@ -861,10 +899,19 @@ class _MainScreenState extends State<MainScreen>
       View.of(context).platformDispatcher.accessibilityFeatures.reduceMotion ||
       MediaQuery.disableAnimationsOf(context);
 
+  // Laid out all the same, so that showing it is all that is left to do
+  Widget _unlessWaiting(BoardController board, Widget child) => Visibility(
+    visible: board.mode != BoardMode.waiting,
+    maintainState: true,
+    maintainAnimation: true,
+    maintainSize: true,
+    child: child,
+  );
+
   /// Over the remote, from the bottom up: the editor's header, the button in the
   /// air, a shield against other fingers and the message.
   List<Widget> _boardLayers(ThemeConfig theme) {
-    final board = _board;
+    final board = _board ?? _ahead;
     final bar = MediaQuery.viewPaddingOf(context).bottom;
     return [
       // Keyed, so the message keeps its state when the board comes and goes
@@ -873,26 +920,29 @@ class _MainScreenState extends State<MainScreen>
           key: const ValueKey('board'),
           child: ListenableBuilder(
             listenable: board,
-            builder: (context, _) => Stack(
-              children: [
-                if (board.editing || board.mode == BoardMode.leaving)
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    top: 0,
-                    child: BoardHeader(board: board, titleHeight: _spec!.titleHeight),
+            builder: (context, _) => _unlessWaiting(
+              board,
+              Stack(
+                children: [
+                  if (board.mode != BoardMode.change && board.mode != BoardMode.done)
+                    Positioned(
+                      left: 0,
+                      right: 0,
+                      top: 0,
+                      child: BoardHeader(board: board, titleHeight: _spec!.titleHeight),
+                    ),
+                  Positioned.fill(
+                    child: BoardLift(
+                      board: board,
+                      look: _look(theme),
+                      origin: () => Offset(0, _scroll.hasClients ? -_scroll.offset : 0),
+                    ),
                   ),
-                Positioned.fill(
-                  child: BoardLift(
-                    board: board,
-                    look: _look(theme),
-                    origin: () => Offset(0, _scroll.hasClients ? -_scroll.offset : 0),
-                  ),
-                ),
-                // A second finger does nothing while a button is in the air
-                if (board.dragged != null)
-                  const Positioned.fill(child: Listener(behavior: HitTestBehavior.opaque)),
-              ],
+                  // A second finger does nothing while a button is in the air
+                  if (board.dragged != null)
+                    const Positioned.fill(child: Listener(behavior: HitTestBehavior.opaque)),
+                ],
+              ),
             ),
           ),
         ),
@@ -1145,12 +1195,12 @@ class _MainScreenState extends State<MainScreen>
     }
     return ListenableBuilder(
       listenable: _touchpad,
-      builder: (context, _) {
-        // Spec §12 onBackPressed: locked touchpad takes priority over the
-        // numpad page, otherwise fall through to the default (app exit).
-        final interceptBack = _touchpad.isLocked || _numpadOpen || _backIsOurs;
-        return PopScope(
-          canPop: !interceptBack,
+      builder: (context, _) => ValueListenableBuilder(
+        valueListenable: _boardUp,
+        builder: (context, _, child) => PopScope(
+          // Spec §12 onBackPressed: locked touchpad takes priority over the
+          // numpad page, otherwise fall through to the default (app exit).
+          canPop: !(_touchpad.isLocked || _numpadOpen || _backIsOurs),
           onPopInvokedWithResult: (didPop, result) {
             if (didPop) return;
             if (_backIsOurs) {
@@ -1161,65 +1211,66 @@ class _MainScreenState extends State<MainScreen>
               setState(() => _numpadOpen = false);
             }
           },
-          child: ListenableBuilder(
-            listenable: _controller,
-            builder: (context, body) => Scaffold(
-              backgroundColor: theme.windowBg,
-              // A layout fills the height it gets, so the phone's keyboard would
-              // rearrange it behind the sheet that is being typed in
-              // The button list's search types over it too, and closes with the
-              // keyboard still up
-              resizeToAvoidBottomInset: _layout == RemoteLayout.full && !_canEdit,
-              body: body,
-            ),
-            child: SafeArea(
-              bottom: false,
-              child: Listener(
-                onPointerDown: _onRootPointerDown,
-                onPointerUp: _onRootPointerGone,
-                onPointerCancel: _onRootPointerGone,
-                behavior: HitTestBehavior.translucent,
-                child: Stack(
-                  key: _rootKey,
-                  children: [
-                    ListenableBuilder(
-                      listenable: _controller,
-                      builder: (context, _) {
-                        final dims = MainDims.of(context);
-                        final layout = _layout;
-                        return Stack(
-                          children: [
-                            Positioned.fill(
-                              child: layout != RemoteLayout.full
-                                  ? RemoteLayoutView(
-                                      // Another TV starts its layout afresh
-                                      key: ValueKey((layout, TvStore.activeId(_controller.prefs))),
-                                      layout: layout,
-                                      host: _layoutHost(),
-                                      title: _title(theme),
-                                    )
-                                  : _numpadOpen
-                                  ? NumpadPage(
-                                      controller: _controller,
-                                      onClose: () =>
-                                          setState(() => _numpadOpen = false),
-                                    )
-                                  : _buildMainColumn(theme, dims),
-                            ),
-                            _header(theme),
-                          ],
-                        );
-                      },
-                    ),
-                    if (widget.pictureOf == null) ..._boardLayers(theme),
-                    TouchpadOverlayLayer(controller: _touchpad),
-                  ],
-                ),
+          child: child!,
+        ),
+        child: ListenableBuilder(
+          listenable: _controller,
+          builder: (context, body) => Scaffold(
+            backgroundColor: theme.windowBg,
+            // A layout fills the height it gets, so the phone's keyboard would
+            // rearrange it behind the sheet that is being typed in
+            // The button list's search types over it too, and closes with the
+            // keyboard still up
+            resizeToAvoidBottomInset: _layout == RemoteLayout.full && !_canEdit,
+            body: body,
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Listener(
+              onPointerDown: _onRootPointerDown,
+              onPointerUp: _onRootPointerGone,
+              onPointerCancel: _onRootPointerGone,
+              behavior: HitTestBehavior.translucent,
+              child: Stack(
+                key: _rootKey,
+                children: [
+                  ListenableBuilder(
+                    listenable: _controller,
+                    builder: (context, _) {
+                      final dims = MainDims.of(context);
+                      final layout = _layout;
+                      return Stack(
+                        children: [
+                          Positioned.fill(
+                            child: layout != RemoteLayout.full
+                                ? RemoteLayoutView(
+                                    // Another TV starts its layout afresh
+                                    key: ValueKey((layout, TvStore.activeId(_controller.prefs))),
+                                    layout: layout,
+                                    host: _layoutHost(),
+                                    title: _title(theme),
+                                  )
+                                : _numpadOpen
+                                ? NumpadPage(
+                                    controller: _controller,
+                                    onClose: () =>
+                                        setState(() => _numpadOpen = false),
+                                  )
+                                : _buildMainColumn(theme, dims),
+                          ),
+                          _header(theme),
+                        ],
+                      );
+                    },
+                  ),
+                  if (widget.pictureOf == null) ..._boardLayers(theme),
+                  TouchpadOverlayLayer(controller: _touchpad),
+                ],
               ),
             ),
           ),
-        );
-      },
+        ),
+      ),
     );
   }
 
@@ -1227,10 +1278,11 @@ class _MainScreenState extends State<MainScreen>
     return Positioned(
       top: 12,
       right: 8,
-      child: IgnorePointer(
-        ignoring: _board?.editing ?? false,
+      child: ValueListenableBuilder(
+        valueListenable: _boardUp,
+        builder: (context, _, child) => IgnorePointer(ignoring: _board?.editing ?? false, child: child),
         child: FadeTransition(
-          opacity: _board?.titleLevel ?? kAlwaysCompleteAnimation,
+          opacity: (_board ?? _ahead)?.titleLevel ?? kAlwaysCompleteAnimation,
           child: RemoteCorner(
             status: _controller.status,
             onSettings: () => unawaited(_openSettings()),
@@ -1246,7 +1298,7 @@ class _MainScreenState extends State<MainScreen>
     return LayoutBuilder(
       builder: (context, constraints) {
         _readScreen(context, constraints, dims);
-        final board = _board;
+        final board = _board ?? _ahead;
         // The remote under the board stays as it was until the board is done
         // with it
         final layout = board != null && board.mode != BoardMode.done ? board.original : _controller.buttons;
@@ -1262,17 +1314,20 @@ class _MainScreenState extends State<MainScreen>
               ? null
               : ListenableBuilder(
                   listenable: board,
-                  builder: (context, _) => BoardSurface(
-                    key: _surfaceKey,
-                    board: board,
-                    look: look,
-                    hasShortcuts: _controller.shortcuts.isNotEmpty,
-                    margin: dims.mainPadH,
-                    onEditShortcuts: () {
-                      board.done();
-                      unawaited(_openSettings(showShortcuts: true));
-                    },
-                    scrolls: () => boardScrolls(_scroll),
+                  builder: (context, _) => _unlessWaiting(
+                    board,
+                    BoardSurface(
+                      key: _surfaceKey,
+                      board: board,
+                      look: look,
+                      hasShortcuts: _controller.shortcuts.isNotEmpty,
+                      margin: dims.mainPadH,
+                      onEditShortcuts: () {
+                        board.done();
+                        unawaited(_openSettings(showShortcuts: true));
+                      },
+                      scrolls: () => boardScrolls(_scroll),
+                    ),
                   ),
                 ),
           children: [
@@ -1329,8 +1384,9 @@ class _MainScreenState extends State<MainScreen>
       layout: layout,
       // The default is drawn as it always was, without any of this
       plan: layout.sameIds(ButtonLayout.defaults) ? null : _places(layout),
-      hidden: _board != null,
+      covered: _boardUp,
       onEdit: _canEdit ? _editByHold : null,
+      onMaybeEdit: _maybeHeld,
       live: () => _board == null,
       riseOnHold: !_reduceMotion,
       resolve: (id) => _resolve(finder, id),

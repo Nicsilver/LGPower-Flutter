@@ -70,7 +70,9 @@ Future<void> _run(WidgetTester tester, [int milliseconds = 700]) async {
 
 BoardController _board(WidgetTester tester) => tester.widget<BoardSurface>(find.byType(BoardSurface)).board;
 
-bool get _editorIsOpen => find.byType(BoardSurface).evaluate().isNotEmpty;
+/// A board that waits to be needed is there too, unseen.
+bool get _editorIsOpen =>
+    find.byType(BoardSurface).evaluate().any((e) => (e.widget as BoardSurface).board.mode != BoardMode.waiting);
 
 Offset _onScreen(WidgetTester tester, Offset content) =>
     tester.renderObject<RenderBox>(find.byType(BoardSurface)).localToGlobal(content);
@@ -1013,6 +1015,38 @@ void main() {
       expect(_editorIsOpen, isFalse);
       expect(find.byType(SnackBar), findsNothing);
       expect(find.text('Remote changed'), findsNothing);
+      await unmount(tester);
+    });
+
+    testWidgets('is built ahead while the finger rests there, unseen, and gone again without a hold', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final (client, _, _) = await _remote(tester);
+      final at = tester.getCenter(_control('Home'));
+      final read = find.bySemanticsLabel('Home').evaluate().length;
+      final tap = await tester.startGesture(at);
+      await tester.pump(const Duration(milliseconds: 99));
+      expect(find.byType(BoardSurface), findsNothing);
+      await tester.pump(const Duration(milliseconds: 2));
+      expect(_board(tester).mode, BoardMode.waiting);
+      expect(find.bySemanticsLabel('Home'), findsNWidgets(read));
+      expect(find.text('Done').hitTestable(), findsNothing);
+      await tap.up();
+      await _run(tester);
+      expect(find.byType(BoardSurface), findsNothing);
+      expect(_sent(client), hasLength(1));
+
+      final gesture = await tester.startGesture(at);
+      await tester.pump(const Duration(milliseconds: 101));
+      final board = _board(tester);
+      await tester.pump(const Duration(milliseconds: 398));
+      expect(_editorIsOpen, isFalse);
+      await tester.pump(const Duration(milliseconds: 2));
+      expect(_board(tester), same(board));
+      expect(_editorIsOpen, isTrue);
+      expect(board.dragged?.button.id, 'home');
+      await _lift(tester, gesture);
+      await _done(tester);
+      semantics.dispose();
       await unmount(tester);
     });
 

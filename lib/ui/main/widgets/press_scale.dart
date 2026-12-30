@@ -27,12 +27,17 @@ class PressScale extends StatefulWidget {
     this.pressed,
     this.ripple,
     this.onHeld,
+    this.onMaybeHeld,
     this.holdRise = false,
   });
 
   /// A hold that opens the button editor, in place of [onLongPress]. Null from a
   /// screen reader, which has no finger.
   final ValueChanged<HeldPress?>? onHeld;
+
+  /// True once a finger has been down for a while and [onHeld] may follow, false
+  /// if it does not.
+  final ValueChanged<bool>? onMaybeHeld;
 
   /// While a finger stays down the child rises again, slowly, up to the moment
   /// [onHeld] takes: a sign that something is coming.
@@ -98,6 +103,8 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
   }
 
   Timer? _rise;
+  Timer? _soon;
+  bool _said = false;
   Offset? _down;
 
   // The first finger on the button, which is the one a hold is timed for
@@ -110,6 +117,14 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
       _at = event.position;
     }
     _down = event.position;
+    if (widget.onMaybeHeld != null) {
+      _soon?.cancel();
+      _soon = Timer(BoardMotion.maybeHeldAfter, () {
+        if (!mounted) return;
+        _said = true;
+        widget.onMaybeHeld?.call(true);
+      });
+    }
     if (widget.onTap != null || widget.holdRise) _animateDown();
     if (!widget.holdRise) return;
     _rise?.cancel();
@@ -141,6 +156,9 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
     if (_down == null) return;
     _down = null;
     _rise?.cancel();
+    _soon?.cancel();
+    if (_said) widget.onMaybeHeld?.call(false);
+    _said = false;
     if (widget.holdRise) {
       _releasePending = false;
       _controller.animateTo(1, duration: const Duration(milliseconds: 150));
@@ -153,6 +171,8 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
     final pointer = _pointer;
     final scale = _controller.value;
     _rise?.cancel();
+    _soon?.cancel();
+    _said = false;
     _down = null;
     // The editor draws the button from here on, and this one is at rest for when
     // it shows again
@@ -164,6 +184,7 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
   @override
   void dispose() {
     _rise?.cancel();
+    _soon?.cancel();
     _controller.dispose();
     super.dispose();
   }

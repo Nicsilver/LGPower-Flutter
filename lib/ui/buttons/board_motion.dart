@@ -133,6 +133,9 @@ abstract final class BoardMotion {
   static const edgeStart = 24.0;
 
   // A held button on the remote, and the message
+
+  /// Longer than most taps, and well short of a hold.
+  static const maybeHeldAfter = Duration(milliseconds: 100);
   static const holdRiseAfter = Duration(milliseconds: 150);
   static const holdRiseTo = 0.94;
   static const messageRise = 24.0;

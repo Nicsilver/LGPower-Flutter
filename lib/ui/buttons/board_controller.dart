@@ -69,6 +69,9 @@ abstract class BoardHost {
 }
 
 enum BoardMode {
+  /// Built ahead of the editor and not shown.
+  waiting,
+
   /// The editor, with all its controls.
   edit,
 
@@ -129,9 +132,10 @@ class BoardController extends ChangeNotifier {
     TickerProvider vsync,
     ButtonLayout entry, {
     required bool editing,
+    bool waiting = false,
   }) : original = entry,
        _layout = entry,
-       mode = editing ? BoardMode.edit : BoardMode.change {
+       mode = waiting ? BoardMode.waiting : BoardMode.change {
     _ticker = vsync.createTicker(_tick);
     real = host.places(entry);
     places = real;
@@ -141,11 +145,16 @@ class BoardController extends ChangeNotifier {
     _initial = true;
     _retarget(real);
     _initial = false;
-    if (editing) {
-      // An empty row added on the way in would move every button
-      moreRows = entry.topRows.length > 1 && entry.bottomRows.length > 1;
-      _enter();
-    }
+    if (editing && !waiting) begin();
+  }
+
+  /// The editor, from here on.
+  void begin() {
+    mode = BoardMode.edit;
+    // An empty row added on the way in would move every button
+    moreRows = original.topRows.length > 1 && original.bottomRows.length > 1;
+    _enter();
+    notifyListeners();
   }
 
   final BoardHost host;
