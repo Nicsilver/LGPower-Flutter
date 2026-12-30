@@ -200,6 +200,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (mounted) setState(() {});
   }
 
+  /// The active TV's choice; the chooser it opens names that TV.
+  Widget _layoutRow(ThemeConfig theme) {
+    final prefs = widget.client.prefs;
+    final tv = TvStore.activeId(prefs);
+    if (tv == null) return const SizedBox.shrink();
+    return Column(
+      children: [
+        const RowDivider(),
+        _navRow(
+          theme,
+          label: 'Remote layouts',
+          value: LayoutStore.chosen(prefs, tv).label,
+          onTap: () => unawaited(_openLayouts(tv)),
+          correctedChevron: false,
+        ),
+      ],
+    );
+  }
+
   // Switching or removing a TV changes whose shortcuts and wake action the
   // rest of the screen shows
   void _reloadForActiveTv() {
@@ -618,20 +637,18 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
-          if (LayoutStore.featureOn(prefs)) ...[
-            Padding(
-              padding: const EdgeInsets.only(left: 32),
-              child: Container(height: 1, color: theme.divider),
-            ),
-            SubRow(
-              label: 'Layout',
-              value: LayoutStore.chosen(prefs, tv.id).label,
-              semanticLabel: 'Layout for ${tv.name}, ${LayoutStore.chosen(prefs, tv.id).label}',
-              fontSize: 15,
-              height: 52,
-              onTap: () => unawaited(_openLayouts(tv.id)),
-            ),
-          ],
+          Padding(
+            padding: const EdgeInsets.only(left: 32),
+            child: Container(height: 1, color: theme.divider),
+          ),
+          SubRow(
+            label: 'Layout',
+            value: LayoutStore.chosen(prefs, tv.id).label,
+            semanticLabel: 'Layout for ${tv.name}, ${LayoutStore.chosen(prefs, tv.id).label}',
+            fontSize: 15,
+            height: 52,
+            onTap: () => unawaited(_openLayouts(tv.id)),
+          ),
           const RowDivider(),
         ],
         _navRow(
@@ -659,7 +676,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _controlsGroup(ThemeConfig theme) {
     // Layouts bring their own arrows and have no brightness, so these settings
     // say where they apply
-    final layouts = LayoutStore.featureOn(widget.client.prefs);
+    final layouts = LayoutStore.anyInUse(widget.client.prefs);
     String note(String text) => layouts ? 'Full remote only. $text' : text;
     return Column(
       children: [
@@ -873,6 +890,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onTap: _openCreateTheme,
           correctedChevron: false,
         ),
+        _layoutRow(theme),
       ],
     );
   }
@@ -896,14 +914,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
             correctedChevron: false,
           ),
         ],
-        const RowDivider(),
-        _navRow(
-          theme,
-          label: 'Experimental features',
-          subtitle: 'Try big or unusual changes early',
-          onTap: () => unawaited(_openExperimental()),
-          correctedChevron: false,
-        ),
+        if (ExperimentalScreen.hasFeatures) ...[
+          const RowDivider(),
+          _navRow(
+            theme,
+            label: 'Experimental features',
+            subtitle: 'Try big or unusual changes early',
+            onTap: () => unawaited(_openExperimental()),
+            correctedChevron: false,
+          ),
+        ],
       ],
     );
   }

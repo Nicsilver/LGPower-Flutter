@@ -142,19 +142,21 @@ void main() {
     });
   });
 
-  testWidgets('Advanced leads to Experimental features, with the switch off', (tester) async {
+  testWidgets('layouts are under Appearance, and nothing is experimental yet', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final (prefs, client, controller) = await _harness();
+    // An address is what makes a saved TV out of a fresh install
+    await prefs.setTvIp('10.0.0.1');
     await tester.pumpWidget(_app(client, controller));
     await tester.pump();
 
-    await tester.ensureVisible(find.text('Experimental features'));
+    expect(find.text('Experimental features'), findsNothing);
+    await tester.ensureVisible(find.text('Remote layouts'));
     await tester.pump();
-    await tester.tap(find.text('Experimental features'));
+    await tester.tap(find.text('Remote layouts'));
     await tester.pumpAndSettle();
-    expect(find.text('Remote layouts'), findsOneWidget);
-    expect(tester.widget<AppSwitch>(find.byType(AppSwitch).last).value, isFalse);
-    expect(prefs.getBool('remote_layouts'), isNull);
+    expect(find.text('${TvStore.activeName(prefs)} layout'), findsOneWidget);
+    expect(prefs.getBool('edit_buttons'), isNull);
   });
 
   testWidgets('Keep screen on: cancelling the warning flips the switch back, accepting writes the pref', (

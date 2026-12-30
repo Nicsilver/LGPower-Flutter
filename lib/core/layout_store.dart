@@ -24,11 +24,11 @@ enum RemoteLayout {
   static RemoteLayout of(String? id) => values.firstWhere((l) => l.id == id, orElse: () => full);
 }
 
-/// Which layout each saved TV uses, behind the experimental switch.
+/// Which layout each saved TV uses.
 class LayoutStore {
   LayoutStore._();
 
-  static const _feature = 'remote_layouts';
+  static const _oldSwitch = 'remote_layouts';
   static const _layout = 'remote_layout';
   static const _left = 'remote_layout_left';
 
@@ -40,18 +40,26 @@ class LayoutStore {
   /// app start forgets it.
   static String? fullForNow;
 
-  static bool featureOn(Prefs prefs) => prefs.getBool(_feature) ?? false;
-
-  static void setFeatureOn(Prefs prefs, bool on) {
-    fullForNow = null;
-    prefs.setBool(_feature, on);
+  // Layouts were behind a switch up to 1.45, and a choice stayed saved while it
+  // was off. Whoever had it off has been on the full remote, so their old
+  // choices go instead of coming back unasked.
+  static void _dropOldSwitch(Prefs prefs) {
+    if (!prefs.containsKey(_oldSwitch)) return;
+    final on = prefs.getBool(_oldSwitch) ?? false;
+    prefs.remove(_oldSwitch);
+    if (on) return;
+    for (final tv in TvStore.list(prefs)) {
+      prefs.remove('${_layout}_${tv.id}');
+    }
   }
 
-  /// The saved choice, which is kept while the feature is off.
-  static RemoteLayout chosen(Prefs prefs, String? tvId) =>
-      tvId == null ? RemoteLayout.full : RemoteLayout.of(prefs.getString('${_layout}_$tvId'));
+  static RemoteLayout chosen(Prefs prefs, String? tvId) {
+    _dropOldSwitch(prefs);
+    return tvId == null ? RemoteLayout.full : RemoteLayout.of(prefs.getString('${_layout}_$tvId'));
+  }
 
   static void choose(Prefs prefs, String tvId, RemoteLayout layout) {
+    _dropOldSwitch(prefs);
     fullForNow = null;
     prefs.setString('${_layout}_$tvId', layout.id);
   }
@@ -64,29 +72,16 @@ class LayoutStore {
   }
 
   /// What the active TV's choice amounts to right now, ignoring [fullForNow].
-  static RemoteLayout active(Prefs prefs) =>
-      featureOn(prefs) ? chosen(prefs, TvStore.activeId(prefs)) : RemoteLayout.full;
+  static RemoteLayout active(Prefs prefs) => chosen(prefs, TvStore.activeId(prefs));
+
+  /// Whether any saved TV shows something other than the full remote.
+  static bool anyInUse(Prefs prefs) =>
+      TvStore.list(prefs).any((tv) => chosen(prefs, tv.id) != RemoteLayout.full);
 
   /// What the remote screen draws.
   static RemoteLayout shown(Prefs prefs) {
     // Belongs to one visit to one TV: switching away ends it
     if (fullForNow != TvStore.activeId(prefs)) fullForNow = null;
     return fullForNow != null ? RemoteLayout.full : active(prefs);
-  }
-
-  /// What the Experimental page says once the switch is off and a TV had picked
-  /// a layout.
-  static String? switchedOffNote(Prefs prefs) {
-    if (featureOn(prefs)) return null;
-    final had = [
-      for (final tv in TvStore.list(prefs))
-        if (chosen(prefs, tv.id) != RemoteLayout.full) (tv.name, chosen(prefs, tv.id)),
-    ];
-    return switch (had) {
-      [] => null,
-      [(final name, final layout)] =>
-        '$name is back on the full remote. Turn this on again to get ${layout.label} back.',
-      _ => 'All TVs are back on the full remote. Turn this on again to get your layouts back.',
-    };
   }
 }

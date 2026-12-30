@@ -104,12 +104,10 @@ void mockPlatform() {
   );
 }
 
-/// One saved TV per name, the first active; [layouts] by name turns the feature
-/// on.
+/// One saved TV per name, the first active, each with its layout in [layouts].
 Future<(Prefs, List<Tv>)> savedTvs(
   List<String> names, {
   Map<String, RemoteLayout> layouts = const {},
-  bool? feature,
 }) async {
   LayoutStore.fullForNow = null;
   SharedPreferences.setMockInitialValues({});
@@ -122,7 +120,6 @@ Future<(Prefs, List<Tv>)> savedTvs(
   }
   TvStore.switchTo(prefs, tvs.first.id);
   await prefs.setLastSeenVersion(1 << 30);
-  LayoutStore.setFeatureOn(prefs, feature ?? layouts.isNotEmpty);
   for (final tv in tvs) {
     final layout = layouts[tv.name];
     if (layout != null) LayoutStore.choose(prefs, tv.id, layout);

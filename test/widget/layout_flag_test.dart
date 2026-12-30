@@ -20,7 +20,6 @@ import 'package:lgpower/ui/main/remote_controller.dart';
 import 'package:lgpower/ui/main/widgets/dpad.dart';
 import 'package:lgpower/ui/main/widgets/level_pill.dart';
 import 'package:lgpower/ui/main/widgets/numpad_page.dart';
-import 'package:lgpower/ui/settings/experimental_screen.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
 import 'package:lgpower/ui/settings/tv_layout_screen.dart';
 import 'package:lgpower/ui/widgets/back_gesture_exclusion.dart';
@@ -110,28 +109,20 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   mockPlatform();
 
-  testWidgets('the Experimental page switches the rows on and says what going off did', (tester) async {
+  testWidgets('the Remote layouts row shows and changes the active TV\'s choice', (tester) async {
     final (prefs, tvs) = await savedTvs(['LG TV']);
-    await pumpApp(tester, ExperimentalScreen(client: LayoutFakeClient(prefs)));
-    expect(find.text('Six other remotes, set for each TV'), findsOneWidget);
-    expect(find.text('Layout for LG TV'), findsNothing);
-
+    await _settings(tester, prefs);
+    expect(find.text('Full remote only'), findsNothing);
     await _tap(tester, find.text('Remote layouts'));
-    expect(LayoutStore.featureOn(prefs), isTrue);
-    await _tap(tester, find.text('Layout for LG TV'));
     expect(find.text('LG TV layout'), findsOneWidget);
     await _tap(tester, find.text('Slabs'));
     expect(LayoutStore.chosen(prefs, tvs.first.id), RemoteLayout.slabs);
     Navigator.of(tester.element(find.text('LG TV layout'))).pop();
     await settle(tester);
-    expect(find.text('Slabs'), findsOneWidget);
-
-    await _tap(tester, find.text('Remote layouts'));
-    expect(find.text('Layout for LG TV'), findsNothing);
-    expect(
-      find.text('LG TV is back on the full remote. Turn this on again to get Slabs back.'),
-      findsOneWidget,
-    );
+    // The TV's own row and the one under Appearance
+    expect(find.text('Slabs'), findsNWidgets(2));
+    expect(find.text('Full remote only'), findsOneWidget);
+    await unmount(tester);
   });
 
   testWidgets('Settings has a Layout row per TV and says what is for the full remote only', (tester) async {
@@ -230,7 +221,7 @@ void main() {
     });
 
     testWidgets('a layout picked from the numpad page replaces the numpad', (tester) async {
-      final (prefs, tvs) = await savedTvs(['LG TV'], feature: true);
+      final (prefs, tvs) = await savedTvs(['LG TV']);
       await _remote(tester, prefs);
       await _tap(tester, find.text('123'));
       expect(find.byType(NumpadPage), findsOneWidget);
@@ -298,9 +289,9 @@ void main() {
     expect(client.watchStarts, 0);
   });
 
-  // Off, the app is the one without layouts: nothing drawn, saved, asked of the
-  // TV or of the phone
-  group('with the feature off', () {
+  // A TV on the full remote: no layout drawn, saved, asked of the TV or of the
+  // phone
+  group('on the full remote', () {
     // Last in the file: the fonts stay loaded for every test after them
     setUpAll(() async {
       final fonts = {
@@ -334,7 +325,6 @@ void main() {
     testWidgets('using the app writes no layout setting and asks for nothing extra', (tester) async {
       final (prefs, _) = await savedTvs(_names);
       final sp = await SharedPreferences.getInstance();
-      await sp.remove('remote_layouts');
       final client = await _remoteOn(tester, prefs);
       await _tapFirst(tester, _control('Media keys'));
       await _tapFirst(tester, _control('Media keys'));
@@ -342,7 +332,6 @@ void main() {
       _expectNoLayouts();
       await _tapFirst(tester, find.text(_names.last));
       await _tapFirst(tester, _control('App Settings'));
-      _expectNoLayouts();
       Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
       await settle(tester);
       await _tapFirst(tester, _control('OK'));
@@ -357,7 +346,7 @@ void main() {
 
     // The two that ask something of the TV or the phone while on screen
     for (final layout in [RemoteLayout.oneHand, RemoteLayout.touch]) {
-      testWidgets('on, ${layout.label} for both TVs, off again: the remote is as before', (tester) async {
+      testWidgets('${layout.label} for both TVs, then back: the remote is as before', (tester) async {
         final (prefs, tvs) = await savedTvs(_names);
         var client = await _remoteOn(tester, prefs);
         final before = _drawn(tester);
@@ -372,16 +361,17 @@ void main() {
           await settle(tester);
         }
 
-        await fromSettings(() {
-          LayoutStore.setFeatureOn(prefs, true);
+        void chooseAll(RemoteLayout chosen) {
           for (final tv in tvs) {
-            LayoutStore.choose(prefs, tv.id, layout);
+            LayoutStore.choose(prefs, tv.id, chosen);
           }
-        });
+        }
+
+        await fromSettings(() => chooseAll(layout));
         expect(find.byType(RemoteLayoutView), findsOneWidget);
         expect(find.byType(LevelPill), findsNothing);
 
-        await fromSettings(() => LayoutStore.setFeatureOn(prefs, false));
+        await fromSettings(() => chooseAll(RemoteLayout.full));
         expect(_drawn(tester), before);
         _expectNoLayouts();
         expect(client.activeAppWatches, 0);
@@ -407,14 +397,10 @@ void main() {
         (Size(390, 844), EdgeInsets.only(top: 47, bottom: 34)),
       ]) {
         testWidgets(
-          '${size.width.toInt()} x ${size.height.toInt()} with large text nothing overflows, a saved layout stays out of sight',
+          '${size.width.toInt()} x ${size.height.toInt()} with large text nothing overflows, a choice made before the old switch went off is gone',
           (tester) async {
-            // The saved choice must stay out of sight too
-            final (prefs, tvs) = await savedTvs(
-              _names,
-              layouts: {_names.first: RemoteLayout.touch},
-              feature: false,
-            );
+            final (prefs, tvs) = await savedTvs(_names, layouts: {_names.first: RemoteLayout.touch});
+            await prefs.setBool('remote_layouts', false);
             // Overflows fail the test by themselves
             final client = await _remoteOn(tester, prefs, size: size, padding: padding, textScale: 1.3);
             void inside(Finder finder) {
@@ -451,14 +437,12 @@ void main() {
               textScale: 1.3,
             );
             await settle(tester);
-            _expectNoLayouts();
-            inside(find.byType(Text));
-            await _tapFirst(tester, find.text('Experimental features'));
-            expect(find.text('Six other remotes, set for each TV'), findsOneWidget);
+            expect(find.text('Experimental features'), findsNothing);
+            expect(find.text('Remote layouts'), findsOneWidget);
             inside(find.byType(Text));
             expect(gestureCalls, isEmpty);
             expect(client.appListeners, isEmpty);
-            expect(LayoutStore.chosen(prefs, tvs.first.id), RemoteLayout.touch);
+            expect(LayoutStore.chosen(prefs, tvs.first.id), RemoteLayout.full);
             await unmount(tester);
           },
           variant: TargetPlatformVariant.only(TargetPlatform.iOS),
