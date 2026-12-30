@@ -8,6 +8,7 @@ import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
 import '../layouts/layout_math.dart';
 import '../layouts/layout_picture.dart';
+import '../widgets/app_icon.dart';
 import '../widgets/ios_back_button.dart';
 
 /// "(TV name) layout": the full remote and a picture of every other layout.
@@ -17,7 +18,11 @@ class TvLayoutScreen extends StatefulWidget {
     required this.client,
     required this.tvId,
     this.backLabel = 'Settings',
+    this.onEditRemote,
   });
+
+  /// The pencil on the full remote, for the TV that is in front.
+  final VoidCallback? onEditRemote;
 
   final WebOsClient client;
   final String tvId;
@@ -98,6 +103,7 @@ class _TvLayoutScreenState extends State<TvLayoutScreen> {
                       ),
                     ),
                     _Card(
+                      hasControl: widget.onEditRemote != null,
                       selected: chosen == RemoteLayout.full,
                       label: RemoteLayout.full.label,
                       onTap: () => _pick(RemoteLayout.full),
@@ -119,6 +125,12 @@ class _TvLayoutScreenState extends State<TvLayoutScreen> {
                               ],
                             ),
                           ),
+                          if (widget.onEditRemote != null)
+                            IconButton(
+                              tooltip: 'Edit remote',
+                              onPressed: widget.onEditRemote,
+                              icon: AppIcon('ic_kb_pen', size: 22, color: theme.primaryText),
+                            ),
                         ],
                       ),
                     ),
@@ -182,8 +194,10 @@ class _Card extends StatelessWidget {
     required this.onTap,
     required this.padding,
     required this.child,
+    this.hasControl = false,
   });
 
+  final bool hasControl;
   final bool selected;
   final String label;
   final VoidCallback onTap;
@@ -198,7 +212,8 @@ class _Card extends StatelessWidget {
       button: true,
       selected: selected,
       label: label,
-      excludeSemantics: true,
+      // A control of the card's own keeps its say
+      excludeSemantics: !hasControl,
       onTap: onTap,
       child: Material(
         color: theme.surfaceBg,

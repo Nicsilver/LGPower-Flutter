@@ -11,8 +11,7 @@ import '../widgets/section.dart';
 class ExperimentalScreen extends StatefulWidget {
   const ExperimentalScreen({super.key, required this.client});
 
-  /// Off until there is an editor, so no build shows a switch that does nothing.
-  static const editButtonsReady = false;
+  static const editButtonsReady = true;
 
   /// Without a single feature on the page, Settings leaves its row out.
   static const hasFeatures = editButtonsReady;

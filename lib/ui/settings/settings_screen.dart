@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
+import '../../core/button_store.dart';
 import '../../core/contact_mail.dart';
 import '../../core/haptics.dart';
 import '../../core/layout_store.dart';
@@ -50,7 +51,12 @@ class SettingsScreen extends StatefulWidget {
     this.backLabel = 'Remote',
     this.hasIrEmitter = Ir.hasEmitter,
     this.showShortcuts = false,
+    this.onEditRemote,
   });
+
+  /// Closes back to the remote and opens its button editor; null where there is
+  /// no remote underneath.
+  final VoidCallback? onEditRemote;
 
   /// Opens scrolled to App Shortcuts, for a layout with none picked yet.
   final bool showShortcuts;
@@ -185,9 +191,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _openLayouts(String tvId) async {
+    final edit = tvId == TvStore.activeId(widget.client.prefs) && ButtonStore.editingOn(widget.client.prefs);
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
-        builder: (_) => TvLayoutScreen(client: widget.client, tvId: tvId),
+        builder: (_) => TvLayoutScreen(
+          client: widget.client,
+          tvId: tvId,
+          onEditRemote: edit ? widget.onEditRemote : null,
+        ),
       ),
     );
     if (mounted) setState(() {});
@@ -898,6 +909,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget _advancedGroup(ThemeConfig theme) {
     return Column(
       children: [
+        if (widget.onEditRemote != null && ButtonStore.editingOn(widget.client.prefs)) ...[
+          _navRow(
+            theme,
+            label: 'Edit remote',
+            subtitle: 'Swap buttons, change rows, reset',
+            onTap: widget.onEditRemote!,
+            correctedChevron: false,
+          ),
+          const RowDivider(),
+        ],
         _navRow(
           theme,
           label: 'Service Menu (Wi-Fi)',

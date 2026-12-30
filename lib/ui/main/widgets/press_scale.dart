@@ -1,5 +1,10 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/gestures.dart' show kLongPressTimeout, kTouchSlop;
+import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+
+import '../../buttons/board_motion.dart';
 import 'ripple.dart';
 
 /// Shared press-scale feedback (spec §5's "global press animation"): scale to
@@ -17,7 +22,12 @@ class PressScale extends StatefulWidget {
     this.rippleShape = const CircleBorder(),
     this.pressed,
     this.ripple,
+    this.holdRise = false,
   });
+
+  /// While a finger stays down the child rises again, slowly, and pops to full
+  /// size when [onLongPress] takes: a sign that something is coming.
+  final bool holdRise;
 
   final Widget child;
   final VoidCallback? onTap;
@@ -78,16 +88,56 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
     }
   }
 
-  void _onDown() {
-    if (widget.onTap != null) _animateDown();
+  Timer? _rise;
+  Offset? _down;
+
+  void _onDown(PointerDownEvent event) {
+    _down = event.position;
+    if (widget.onTap != null || widget.holdRise) _animateDown();
+    if (!widget.holdRise) return;
+    _rise?.cancel();
+    _rise = Timer(BoardMotion.holdRiseAfter, () {
+      if (!mounted) return;
+      _releasePending = false;
+      _controller.animateTo(
+        BoardMotion.holdRiseTo,
+        duration: kLongPressTimeout - BoardMotion.holdRiseAfter,
+        curve: Curves.linear,
+      );
+    });
+  }
+
+  // A finger that slid away or started a scroll gets no hold, so nothing may
+  // still look like one is coming
+  void _onMove(PointerMoveEvent event) {
+    final down = _down;
+    if (widget.holdRise && down != null && (event.position - down).distance > kTouchSlop) _onRelease();
   }
 
   void _onRelease() {
-    if (widget.onTap != null) _animateUp();
+    if (_down == null) return;
+    _down = null;
+    _rise?.cancel();
+    if (widget.holdRise) {
+      _releasePending = false;
+      _controller.animateTo(1, duration: const Duration(milliseconds: 150));
+    } else if (widget.onTap != null) {
+      _animateUp();
+    }
+  }
+
+  void _onLongPress() {
+    if (widget.holdRise) {
+      _rise?.cancel();
+      _down = null;
+      _controller.animateWith(SpringSimulation(BoardMotion.pop, _controller.value, 1, 0, snapToEnd: true));
+    }
+    widget.onLongPress!();
   }
 
   @override
   void dispose() {
+    _rise?.cancel();
     _controller.dispose();
     super.dispose();
   }
@@ -103,12 +153,13 @@ class _PressScaleState extends State<PressScale> with SingleTickerProviderStateM
       // recognizer on this same detector, can hold that up), which is late
       // enough to read as no press feedback at all on a quick tap.
       child: Listener(
-        onPointerDown: (_) => _onDown(),
+        onPointerDown: _onDown,
+        onPointerMove: _onMove,
         onPointerUp: (_) => _onRelease(),
         onPointerCancel: (_) => _onRelease(),
         child: GestureDetector(
           onTap: widget.onTap,
-          onLongPress: widget.onLongPress,
+          onLongPress: widget.onLongPress == null ? null : _onLongPress,
           child: ScaleTransition(
             scale: _controller,
             child: PointerRipple(

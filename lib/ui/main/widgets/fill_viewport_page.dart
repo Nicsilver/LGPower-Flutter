@@ -15,10 +15,16 @@ class FillViewportPage extends StatelessWidget {
     super.key,
     required this.children,
     this.padding = EdgeInsets.zero,
+    this.controller,
+    this.over,
   });
 
   final List<Widget> children;
   final EdgeInsets padding;
+  final ScrollController? controller;
+
+  /// Lies over the content and scrolls with it, from the very top.
+  final Widget? over;
 
   @override
   Widget build(BuildContext context) {
@@ -36,9 +42,16 @@ class FillViewportPage extends StatelessWidget {
         );
         return ScrollLock(
           builder: (context, locked) => SingleChildScrollView(
-            padding: padding,
+            controller: controller,
             physics: locked,
-            child: content,
+            child: Stack(
+              // The column keeps its place in the tree while something is over it
+              fit: StackFit.passthrough,
+              children: [
+                Padding(padding: padding, child: content),
+                over ?? const SizedBox.shrink(),
+              ],
+            ),
           ),
         );
       },

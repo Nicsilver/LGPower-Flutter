@@ -21,6 +21,7 @@ Future<void> showPickerSheet(
   ValueChanged<String>? onLongPress,
   // A card of its own for what is not one of the choices above
   (String id, String label)? footer,
+  (String id, String label)? extra,
 }) {
   final theme = AppTheme.of(context);
   // The rows still take taps in the moment before the sheet closes
@@ -103,9 +104,18 @@ Future<void> showPickerSheet(
                         ],
                       ),
                     ),
-                    if (footer != null) ...[
+                    if (footer != null || extra != null) ...[
                       const SizedBox(height: 14),
-                      SurfaceCard(child: tile((footer.$1, footer.$2, false), longPress: false)),
+                      SurfaceCard(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (footer != null) tile((footer.$1, footer.$2, false), longPress: false),
+                            if (footer != null && extra != null) const RowDivider(),
+                            if (extra != null) tile((extra.$1, extra.$2, false), longPress: false),
+                          ],
+                        ),
+                      ),
                     ],
                   ],
                 ),

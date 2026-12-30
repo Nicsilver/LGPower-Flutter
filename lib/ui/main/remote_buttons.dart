@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 
 import '../../core/action_finder.dart';
@@ -8,6 +9,7 @@ import '../../core/button_layout.dart';
 import '../../core/haptics.dart';
 import '../../core/remote_actions.dart';
 import '../../theme/theme_config.dart';
+import '../buttons/slots.dart';
 import '../layouts/layout_math.dart';
 import '../widgets/app_icon.dart';
 import 'dims.dart';
@@ -49,6 +51,10 @@ class RemoteButtons {
     required this.cellKeys,
     required this.tourKeys,
     required this.dpadTourKey,
+    this.plan,
+    this.hidden = false,
+    this.onMenu,
+    this.riseOnHold = true,
   });
 
   final BuildContext context;
@@ -74,8 +80,21 @@ class RemoteButtons {
   final Map<String, GlobalKey> tourKeys;
   final GlobalKey dpadTourKey;
 
+  /// Where [slots] puts a layout that is not the default, which is what names
+  /// its buttons.
+  final Board? plan;
+
+  /// The buttons keep their room but are not drawn, as the board draws them.
+  final bool hidden;
+
+  /// Holding a button that has no hold job of its own.
+  final void Function(ButtonPos pos, LayoutButton button)? onMenu;
+
+  /// Off where motion is reduced: the held button then just stays down.
+  final bool riseOnHold;
+
   /// Filled as the rows are built.
-  final List<RemoteSlot> slots = [];
+  final List<RemoteSlot> cells = [];
 
   final _claimed = <String>{};
 
@@ -92,7 +111,7 @@ class RemoteButtons {
   );
 
   Widget topRows() {
-    final usual = ButtonLayout.defaults.topRows.first.length;
+    final usual = ButtonLayout.defaultTop.length;
     final gap = SizedBox(width: MainDims.powerRowGap(context));
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -100,7 +119,13 @@ class RemoteButtons {
         for (final (r, row) in layout.topRows.indexed) ...[
           if (r > 0) const SizedBox(height: _rowGap),
           () {
-            final fit = rowFit(row.length, usual, _screenWidth, dims.mainPadH, _topSize);
+            // A row of your own gets cells of one width, so a long name cannot
+            // push buttons about
+            final asEver = listEquals(layout.top[r], ButtonLayout.defaultTop);
+            final fit = asEver
+                ? null
+                : rowFit(row.length, usual, _screenWidth, dims.mainPadH, _topSize) ??
+                      (button: _topSize, gap: MainDims.powerRowGap(context), side: dims.mainPadH);
             // Flexible: at large font sizes a label wraps instead of
             // overflowing the row
             return _padded(
@@ -118,7 +143,7 @@ class RemoteButtons {
                       // the button that much more room
                       SizedBox(
                         width: fit.button + fit.gap,
-                        child: _cell(ButtonPos.top(i, r), button, fit.button, 5, oneLine: true),
+                        child: _cell(ButtonPos.top(i, r), button, fit.button, 5),
                       ),
                 ],
               ),
@@ -164,7 +189,7 @@ class RemoteButtons {
     final button = layout.dialPlaces[index];
     // Another name may be wider than the button, and must not push the other
     // places aside
-    final moved = button.id != ButtonLayout.defaults.dial[index];
+    final moved = button.id != ButtonLayout.defaultDial[index];
     return _cell(
       ButtonPos.dial(index),
       button,
@@ -176,7 +201,7 @@ class RemoteButtons {
 
   /// [slideRow] takes the place of the last row while it is in.
   Widget bottomRows({Widget? slideRow, required Key slideRowKey}) {
-    final usual = ButtonLayout.defaults.bottomRows.first.length;
+    final usual = ButtonLayout.defaultBottom.length;
     final rows = layout.bottomRows;
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -196,7 +221,7 @@ class RemoteButtons {
     final fit = rowFit(row.length, usual, _screenWidth, dims.mainPadH, _bottomSize);
     // A row with fewer keeps the usual spacing and stays together in the middle
     final spare = row.length < usual ? usual - row.length : 0;
-    final asEver = layout.bottom[r].join(' ') == ButtonLayout.defaults.bottom.first.join(' ');
+    final asEver = listEquals(layout.bottom[r], ButtonLayout.defaultBottom);
     return _padded(
       KeyedSubtree(
         key: key,
@@ -223,16 +248,21 @@ class RemoteButtons {
     LayoutButton button,
     double size,
     double labelGap, {
-    bool oneLine = false,
     double? labelWidth,
   }) {
     final key = cellKeys.putIfAbsent(button.key, GlobalKey.new);
-    slots.add(RemoteSlot(pos, button, key));
+    cells.add(RemoteSlot(pos, button, key));
     return KeyedSubtree(
       key: key,
-      child: button.id.isEmpty
-          ? _emptyPlace(size, labelGap)
-          : _button(resolve(button.id), size, labelGap, oneLine: oneLine, labelWidth: labelWidth),
+      child: Visibility(
+        visible: !hidden,
+        maintainSize: true,
+        maintainState: true,
+        maintainAnimation: true,
+        child: button.id.isEmpty
+            ? _emptyPlace(size, labelGap)
+            : _button(pos, button, size, labelGap, labelWidth: labelWidth),
+      ),
     );
   }
 
@@ -247,22 +277,28 @@ class RemoteButtons {
   );
 
   Widget _button(
-    ResolvedAction found,
+    ButtonPos pos,
+    LayoutButton button,
     double size,
     double labelGap, {
-    required bool oneLine,
     required double? labelWidth,
   }) {
+    final found = resolve(button.id);
     final action = found.action;
     final first = _claimed.add(action.id);
     final tourKey = first ? tourKeys[action.id] : null;
     final hold = action.holdOn(hasIr: hasIr);
+    final name = plan?.at(pos)?.name;
+    // A row that gave up its names for the height has none
+    final label = plan == null ? action.label : name?.text;
+    final labelSize = name?.sp ?? nameSize;
+    final oneLine = name?.oneLine ?? false;
     if (hold is TouchpadHold) {
-      return _touchpad(action, size, labelGap, first: first);
+      return _touchpad(action, size, labelGap, label: label, labelSize: labelSize, first: first);
     }
 
-    final (background, tint) = _colors(action);
-    final child = _icon(action, size, background, tint);
+    final (background, tint) = buttonColors(action, theme, controller, mediaOpen: mediaOpen);
+    final child = buttonIcon(action, size, background, tint, theme, controller);
     final Widget result;
     if (hold is RepeatHold) {
       result = _RepeatButton(
@@ -270,8 +306,9 @@ class RemoteButtons {
         keyCode: hold.key,
         size: size,
         color: background,
-        label: action.label,
+        label: label,
         labelColor: theme.secondaryText,
+        labelFontSize: labelSize,
         labelTopMargin: labelGap,
         semanticLabel: action.description,
         oneLine: oneLine,
@@ -280,87 +317,51 @@ class RemoteButtons {
         child: child,
       );
     } else {
+      final menu = hold == null ? onMenu : null;
       result = CircleButton(
         circleKey: tourKey,
         size: size,
         color: background,
-        label: action.label,
+        label: label,
         labelColor: theme.secondaryText,
+        labelFontSize: labelSize,
         labelTopMargin: labelGap,
         labelOneLine: oneLine,
         labelWidth: labelWidth,
         semanticLabel: action.description,
+        holdRise: menu != null && riseOnHold,
         onTap: found.unknown ? null : () => action.tap(actions),
-        onLongPress: hold is LongPressHold ? () => hold.run(actions) : null,
+        onLongPress: hold is LongPressHold
+            ? () => hold.run(actions)
+            : menu == null
+            ? null
+            : () => menu(pos, button),
         child: child,
       );
     }
-    return found.missing ? Opacity(opacity: 0.4, child: result) : result;
-  }
-
-  /// The button's fill and what tints its icon, which shows the state of Mute,
-  /// Screen Off and Media on every button that has one of them.
-  (Color, Color?) _colors(RemoteAction action) {
-    final active = switch (action.id) {
-      'mute' => controller.currentMuted,
-      'screen_off' => controller.currentScreenOff,
-      _ => false,
-    };
-    if (active) return (theme.btnAccentBg, theme.btnAccentText);
-    // Inverted from the theme: on light themes the resting button is already
-    // white, so a fixed white would not show
-    if (action.id == 'media' && mediaOpen) return (theme.primaryText, theme.windowBg);
-    final fill =
-        action.fill ??
-        switch (action.icon) {
-          AppActionIcon(:final appId) => controller.client.loadCachedColor(appId),
-          _ => null,
-        };
-    return (fill == null ? theme.circleBtnBg : Color(fill), theme.circleBtnIconTint);
-  }
-
-  Widget _icon(RemoteAction action, double size, Color background, Color? tint) {
-    Widget word(String text, {Color? color}) => Text(
-      text,
-      // Longer words would not fit inside the circle at the size "123" has
-      style: TextStyle(
-        fontSize: text.length > 3 ? 11 : 15,
-        fontWeight: FontWeight.bold,
-        color: color ?? theme.primaryText,
-      ),
-    );
-
-    switch (action.icon) {
-      case SvgActionIcon(:final name, size: final iconSize, :final tinted):
-        return AppIcon(name, size: iconSize, color: tinted && action.fill == null ? tint : null);
-      case WordActionIcon(:final text):
-        return word(text);
-      case BlankActionIcon():
-        return const SizedBox.shrink();
-      case AppActionIcon(:final appId):
-        final file = controller.client.cachedIconFile(appId);
-        final letters = action.name.characters.take(2).toString();
-        final onFill = background == theme.circleBtnBg ? null : Colors.white;
-        if (file == null) return word(letters, color: onFill);
-        return Image.file(
-          file,
-          width: size - 24,
-          height: size - 24,
-          errorBuilder: (_, _, _) => word(letters, color: onFill),
-        );
-    }
+    // Alone in a wide cell the circle must not stretch to fill it
+    final sized = label == null ? Column(mainAxisSize: MainAxisSize.min, children: [result]) : result;
+    return found.missing ? Opacity(opacity: 0.4, child: sized) : sized;
   }
 
   // Not a CircleButton: it answers to the finger itself, so it has neither the
   // press scale nor a ripple
-  Widget _touchpad(RemoteAction action, double size, double labelGap, {required bool first}) {
+  Widget _touchpad(
+    RemoteAction action,
+    double size,
+    double labelGap, {
+    required String? label,
+    required double labelSize,
+    required bool first,
+  }) {
     if (controller.padInsteadOfDpad) {
       return CircleButton(
         circleKey: first ? dpadTourKey : null,
         size: size,
         color: theme.circleBtnBg,
-        label: 'D-pad',
+        label: label == null || label == action.label ? 'D-pad' : label,
         labelColor: theme.secondaryText,
+        labelFontSize: labelSize,
         labelTopMargin: labelGap,
         semanticLabel: 'D-pad',
         onTap: () {
@@ -376,10 +377,79 @@ class RemoteButtons {
         ClaimDrag(
           child: TouchpadButton(key: first ? tourKeys[action.id] : null, controller: touchpad, size: size),
         ),
-        SizedBox(height: labelGap),
-        Text(action.label, style: TextStyle(fontSize: 11, color: theme.secondaryText)),
+        if (label != null) ...[
+          SizedBox(height: labelGap),
+          Text(label, style: TextStyle(fontSize: labelSize, color: theme.secondaryText)),
+        ],
       ],
     );
+  }
+}
+
+/// The button's fill and what tints its icon, which shows the state of Mute,
+/// Screen Off and Media on every button that has one of them.
+(Color, Color?) buttonColors(
+  RemoteAction action,
+  ThemeConfig theme,
+  RemoteController controller, {
+  bool mediaOpen = false,
+}) {
+  final active = switch (action.id) {
+    'mute' => controller.currentMuted,
+    'screen_off' => controller.currentScreenOff,
+    _ => false,
+  };
+  if (active) return (theme.btnAccentBg, theme.btnAccentText);
+  // Inverted from the theme: on light themes the resting button is already
+  // white, so a fixed white would not show
+  if (action.id == 'media' && mediaOpen) return (theme.primaryText, theme.windowBg);
+  final fill =
+      action.fill ??
+      switch (action.icon) {
+        AppActionIcon(:final appId) => controller.client.loadCachedColor(appId),
+        _ => null,
+      };
+  return (fill == null ? theme.circleBtnBg : Color(fill), theme.circleBtnIconTint);
+}
+
+/// What is inside a button's circle of [size].
+Widget buttonIcon(
+  RemoteAction action,
+  double size,
+  Color background,
+  Color? tint,
+  ThemeConfig theme,
+  RemoteController controller,
+) {
+  Widget word(String text, {Color? color, double? fontSize}) => Text(
+    text,
+    // Longer words would not fit inside the circle at the size "123" has
+    style: TextStyle(
+      fontSize: fontSize ?? (text.length > 3 ? 11 : 15),
+      fontWeight: FontWeight.bold,
+      color: color ?? theme.primaryText,
+    ),
+  );
+
+  switch (action.icon) {
+    case SvgActionIcon(:final name, size: final iconSize, :final tinted):
+      return AppIcon(name, size: iconSize, color: tinted && action.fill == null ? tint : null);
+    case WordActionIcon(:final text):
+      // A digit is the whole button, so it is shown big
+      return word(text, fontSize: action.label.isEmpty ? 22 : null);
+    case BlankActionIcon():
+      return const SizedBox.shrink();
+    case AppActionIcon(:final appId):
+      final file = controller.client.cachedIconFile(appId);
+      final letter = action.name.characters.take(1).toString().toUpperCase();
+      final onFill = background == theme.circleBtnBg ? null : Colors.white;
+      if (file == null) return word(letter, color: onFill, fontSize: 20);
+      return Image.file(
+        file,
+        width: size - 24,
+        height: size - 24,
+        errorBuilder: (_, _, _) => word(letter, color: onFill, fontSize: 20),
+      );
   }
 }
 
@@ -392,6 +462,7 @@ class _RepeatButton extends StatefulWidget {
     required this.color,
     required this.label,
     required this.labelColor,
+    required this.labelFontSize,
     required this.labelTopMargin,
     required this.semanticLabel,
     required this.oneLine,
@@ -404,8 +475,9 @@ class _RepeatButton extends StatefulWidget {
   final String keyCode;
   final double size;
   final Color color;
-  final String label;
+  final String? label;
   final Color labelColor;
+  final double labelFontSize;
   final double labelTopMargin;
   final String semanticLabel;
   final bool oneLine;
@@ -443,6 +515,7 @@ class _RepeatButtonState extends State<_RepeatButton> {
       color: widget.color,
       label: widget.label,
       labelColor: widget.labelColor,
+      labelFontSize: widget.labelFontSize,
       labelTopMargin: widget.labelTopMargin,
       labelOneLine: widget.oneLine,
       labelWidth: widget.labelWidth,

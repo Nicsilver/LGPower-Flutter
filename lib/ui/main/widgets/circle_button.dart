@@ -26,7 +26,11 @@ class CircleButton extends StatelessWidget {
     this.labelOneLine = false,
     this.labelWidth,
     this.circleBuilder,
+    this.holdRise = false,
   });
+
+  /// Swells back while held, up to the moment the hold takes.
+  final bool holdRise;
 
   /// Cuts the label off where a wrapped one would take a second line.
   final bool labelOneLine;
@@ -69,6 +73,7 @@ class CircleButton extends StatelessWidget {
         PressScale(
           onTap: onTap,
           onLongPress: onLongPress,
+          holdRise: holdRise,
           pressedScale: pressedScale,
           semanticLabel: semanticLabel,
           child: face,
@@ -91,7 +96,8 @@ class CircleButton extends StatelessWidget {
         else
           SizedBox(
             width: size,
-            child: OverflowBox(maxWidth: labelWidth, fit: OverflowBoxFit.deferToChild, child: text),
+            // With no least width a short name is centred, not left in the box
+            child: OverflowBox(minWidth: 0, maxWidth: labelWidth, fit: OverflowBoxFit.deferToChild, child: text),
           ),
       ],
     );

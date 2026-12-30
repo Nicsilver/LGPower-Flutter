@@ -72,14 +72,14 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        // The rect is in the Flutter view's pixels; an empty list clears it. Before Android 10
+        // Four numbers per rect, in the Flutter view's pixels; an empty list clears them. Before Android 10
         // there is no Back gesture to hold off.
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, GESTURE_CHANNEL).setMethodCallHandler { call, result ->
             if (call.method != "exclude") return@setMethodCallHandler result.notImplemented()
             val edges = (call.arguments as? List<*>)?.filterIsInstance<Int>().orEmpty()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 findViewById<View>(FLUTTER_VIEW_ID)?.systemGestureExclusionRects =
-                    if (edges.size == 4) listOf(Rect(edges[0], edges[1], edges[2], edges[3])) else emptyList()
+                    edges.chunked(4).filter { it.size == 4 }.map { Rect(it[0], it[1], it[2], it[3]) }
             }
             result.success(null)
         }
