@@ -36,6 +36,10 @@ class ReleaseNotes {
 
   // Newest first — ported verbatim from the Kotlin source (spec 5.3).
   static const List<Release> all = [
+    Release(69, '1.46.0', '2026-12-30', [
+      'New: make the remote your own. Swap, add, remove and drag buttons, also numbers and TV apps, and every TV can have its own. Turn on Edit buttons under Settings > Advanced > Experimental features',
+      'Remote layouts are now for everyone, under Settings > Appearance',
+    ]),
     Release(68, '1.45.2', '2026-12-30', [
       'Hold Backspace in the keyboard to keep deleting, one letter at a time, until you let go',
       'Old LG TVs (2014, webOS 1.x): cutting text in Direct now removes all of it on the TV',
