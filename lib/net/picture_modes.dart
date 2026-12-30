@@ -128,13 +128,21 @@ class PictureModeMemory {
     if (release != null) await noteOsRelease(release);
   }
 
+  List<String> get _learned => _prefs.getString(_key(_learnedKey))?.split(',') ?? const <String>[];
+
+  /// The list as far as this TV has been heard from, without asking it.
+  List<PictureMode> get known => pictureModesFor(
+    model,
+    TypingSupport.softwareVersion(_prefs),
+    osRelease: _prefs.getString(_key(_osReleaseKey)),
+    learned: _learned,
+  );
+
   /// The list for this TV, which must be the active one, after remembering a
   /// [current] mode it lacks.
   Future<List<PictureMode>> modesFor(String? current) async {
-    final software = TypingSupport.softwareVersion(_prefs);
-    final release = _prefs.getString(_key(_osReleaseKey));
-    final learned = _prefs.getString(_key(_learnedKey))?.split(',') ?? const <String>[];
-    final modes = pictureModesFor(model, software, osRelease: release, learned: learned);
+    final learned = _learned;
+    final modes = known;
     if (current == null || current.isEmpty || !_isSdr(current) || modes.any((m) => m.$1 == current)) {
       return modes;
     }

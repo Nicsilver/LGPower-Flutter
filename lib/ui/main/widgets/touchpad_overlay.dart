@@ -357,9 +357,10 @@ class TouchpadController extends ChangeNotifier {
 /// [PressScale] -- Android's `btn_touchpad` is a plain `FrameLayout` with its
 /// own `OnTouchListener` and never had the scale animation.
 class TouchpadButton extends StatelessWidget {
-  const TouchpadButton({super.key, required this.controller});
+  const TouchpadButton({super.key, required this.controller, this.size = 68});
 
   final TouchpadController controller;
+  final double size;
 
   @override
   Widget build(BuildContext context) {
@@ -374,8 +375,8 @@ class TouchpadButton extends StatelessWidget {
       onPointerUp: (_) => controller.onButtonUp(),
       onPointerCancel: (_) => controller.onButtonUp(),
       child: Container(
-        width: 68,
-        height: 68,
+        width: size,
+        height: size,
         alignment: Alignment.center,
         decoration: BoxDecoration(color: theme.circleBtnBg, shape: BoxShape.circle),
         child: Semantics(

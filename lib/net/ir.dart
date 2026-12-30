@@ -14,6 +14,9 @@ class Ir {
 
   static bool? _hasEmitterCache;
 
+  /// What [hasEmitter] found, for a caller that cannot wait; false before that.
+  static bool get hasEmitterKnown => _hasEmitterCache ?? false;
+
   /// Resolved once and cached -- IR hardware can't appear or disappear while
   /// the app is running, so callers can await this from `initState` without
   /// re-querying the channel on every rebuild.

@@ -1,5 +1,20 @@
 import 'dart:math' as math;
 
+/// How a row of the full remote that is fuller than it used to be fits the
+/// screen, in logical pixels.
+typedef RowFit = ({double button, double gap, double side});
+
+/// Up to [usual] buttons a row is as it always was (null). Past that the buttons
+/// shrink to fit, and from six the side margin narrows as well so they stay big
+/// enough to hit.
+RowFit? rowFit(int count, int usual, double screen, double margin, double button) {
+  if (count <= usual) return null;
+  final side = count >= 6 ? math.min(12.0, margin) : margin;
+  const gap = 8.0;
+  final fits = ((screen - 2 * side - (count - 1) * gap) / count).floorToDouble();
+  return (button: math.min(button, fits), gap: gap, side: side);
+}
+
 enum LevelTap { up, down, unmute }
 
 /// A tap steps toward the end it lands on; while muted, one on the number

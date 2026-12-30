@@ -159,4 +159,17 @@ void main() {
     expect(s, (slider: 56, keys: 88));
     expect(touchMinHeight - 2 * 14 - s.slider - s.keys, greaterThanOrEqualTo(220));
   });
+
+  test('a row as full as it ever was is left alone', () {
+    expect(rowFit(4, 4, 360, 20, 68), isNull);
+    expect(rowFit(5, 5, 320, 20, 56), isNull);
+    expect(rowFit(1, 5, 360, 20, 56), isNull);
+  });
+
+  test('a fuller row shrinks to fit', () {
+    expect(rowFit(5, 4, 360, 20, 68), (button: 57.0, gap: 8.0, side: 20.0));
+    expect(rowFit(6, 5, 360, 20, 56), (button: 49.0, gap: 8.0, side: 12.0));
+    expect(rowFit(6, 4, 390, 20, 68), (button: 54.0, gap: 8.0, side: 12.0));
+    expect(rowFit(6, 5, 600, 24, 56), (button: 56.0, gap: 8.0, side: 12.0));
+  });
 }

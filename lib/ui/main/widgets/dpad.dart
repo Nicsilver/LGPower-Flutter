@@ -9,6 +9,7 @@ import '../../widgets/app_icon.dart';
 import '../key_hold.dart';
 import '../remote_controller.dart';
 import 'circle_button.dart';
+import 'claim_drag.dart';
 
 /// The d-pad ring, wedge highlight and OK button (spec §3.1 g2, §5). The
 /// four arrows skip the global press-scale animation on purpose -- Android's
@@ -63,21 +64,23 @@ class _DpadState extends State<Dpad> {
       alignment: alignment,
       child: Padding(
         padding: margin,
-        child: Listener(
-          // deferToChild (the default) only hit-tests where the icon itself
-          // paints, so most of the 68dp square was untappable -- opaque
-          // claims the whole box regardless of the icon's smaller footprint.
-          behavior: HitTestBehavior.opaque,
-          onPointerDown: (_) => _start(sector, keyCode),
-          onPointerUp: (_) => _end(),
-          onPointerCancel: (_) => _end(),
-          child: SizedBox(
-            width: 68,
-            height: 68,
-            child: Semantics(
-              button: true,
-              label: semanticLabel,
-              child: Center(child: AppIcon(icon, size: 24, color: iconColor)),
+        child: ClaimDrag(
+          child: Listener(
+            // deferToChild (the default) only hit-tests where the icon itself
+            // paints, so most of the 68dp square was untappable -- opaque
+            // claims the whole box regardless of the icon's smaller footprint.
+            behavior: HitTestBehavior.opaque,
+            onPointerDown: (_) => _start(sector, keyCode),
+            onPointerUp: (_) => _end(),
+            onPointerCancel: (_) => _end(),
+            child: SizedBox(
+              width: 68,
+              height: 68,
+              child: Semantics(
+                button: true,
+                label: semanticLabel,
+                child: Center(child: AppIcon(icon, size: 24, color: iconColor)),
+              ),
             ),
           ),
         ),

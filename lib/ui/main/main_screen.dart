@@ -5,10 +5,13 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../core/action_finder.dart';
+import '../../core/button_store.dart';
 import '../../core/haptics.dart';
 import '../../core/input_choices.dart';
 import '../../core/layout_store.dart';
 import '../../core/prefs.dart';
+import '../../core/remote_actions.dart';
 import '../../core/right_pill.dart';
 import '../../core/tv_store.dart';
 import '../../core/volume_buttons.dart';
@@ -20,6 +23,7 @@ import '../../theme/theme_config.dart';
 import '../../theme/theme_manager.dart';
 import '../layouts/layout_host.dart';
 import '../layouts/remote_layout_view.dart';
+import '../settings/service_menu_wifi_screen.dart';
 import '../settings/settings_screen.dart';
 import '../setup/setup_screen.dart';
 import '../widgets/app_icon.dart';
@@ -28,6 +32,7 @@ import '../widgets/picker_sheet.dart';
 import '../widgets/spotlight_tour.dart';
 import '../widgets/warning_sheet.dart';
 import 'dims.dart';
+import 'remote_buttons.dart';
 import 'remote_controller.dart';
 import 'widgets/circle_button.dart';
 import 'widgets/dpad.dart';
@@ -93,6 +98,15 @@ class _MainScreenState extends State<MainScreen>
   final GlobalKey _mediaKey = GlobalKey();
   final GlobalKey _numpadKey = GlobalKey();
 
+  // Each button's own, by its session key, so it keeps its state when it moves
+  final _cellKeys = <int, GlobalKey>{};
+
+  // What each button was last drawn as, held while a finger is down
+  final _drawn = <String, ResolvedAction>{};
+  String? _drawnTv;
+  int _fingers = 0;
+  bool _heldBack = false;
+
   RemoteController? _controllerOrNull;
   TouchpadController? _touchpadOrNull;
   RemoteController get _controller => _controllerOrNull!;
@@ -137,11 +151,13 @@ class _MainScreenState extends State<MainScreen>
       ..status = TvStatus.connected
       ..tvName = tv?.name ?? ''
       ..shortcuts = client.loadShortcuts(tvId)
+      ..buttons = ButtonStore.load(prefs, tvId)
       ..rightPill = RightPill.get(prefs)
       ..padInsteadOfDpad = prefs.padInsteadOfDpad
       ..currentVolume = 18
       ..currentBrightness = 70;
     _touchpadOrNull = TouchpadController(client: client, vsync: this, rootKey: _rootKey);
+    _hasIrEmitter = Ir.hasEmitterKnown;
   }
 
   Future<void> _bootstrap() async {
@@ -272,68 +288,98 @@ class _MainScreenState extends State<MainScreen>
   // Tour
   // ---------------------------------------------------------------------
 
-  List<TourStep> get _tourSteps => [
-    TourStep(
-      [_titleKey],
-      'Your TVs',
-      'The current TV. Tap it to switch to another saved TV or to add one.',
-    ),
-    TourStep(
-      [_gearKey],
-      'Settings',
-      'Shortcuts, themes and the rest live behind the gear. The tour continues in there.',
-    ),
-    TourStep(
-      [_shortcutsKey],
-      'App shortcuts',
-      'These launch apps on the TV. You pick them in Settings, up to eight.',
-    ),
-    TourStep(
-      [_powerKey, _statusDotKey],
-      'Power',
-      _hasIrEmitter
-          ? "Turns the TV on from standby over the network, or with the phone's IR blaster. "
-                'The dot in the corner shows whether the TV is on.'
-          : 'Turns the TV on from standby over the network. '
-                'The dot in the corner shows whether the TV is on.',
-    ),
-    if (_controller.padInsteadOfDpad)
+  /// The steps whose controls are on the remote: the header first, then the
+  /// buttons in the order they sit, as they can be anywhere.
+  List<TourStep> get _tourSteps {
+    final header = [
       TourStep(
-        [_dpadKey],
-        'D-pad',
-        'The touchpad stands in for the d-pad here. Tap this to swap the arrows and OK in; '
-            'tap anywhere else to swap back.',
-      )
-    else
-      TourStep(
-        [_touchpadKey],
-        'Touchpad',
-        'Tap and drag straight from this button to move the pointer. Hold it for a moment to lock the '
-            'touchpad open; Back closes it.',
+        [_titleKey],
+        'Your TVs',
+        'The current TV. Tap it to switch to another saved TV or to add one.',
       ),
-    TourStep(
-      [_keyboardKey],
-      'Keyboard',
-      'Type on the phone and send, or pick Direct to type straight on the TV. Works in the TV\'s '
-          'search and browser; YouTube and Netflix only accept their own on-screen keyboard.',
-    ),
-    TourStep(
-      [_volumePillKey],
-      'Volume',
-      "Tap the ends to step, or drag anywhere on the pill to slide. The phone's volume keys work here too.",
-    ),
-    TourStep(
-      [_mediaKey],
-      'Media keys',
-      'Rewind, play, pause and forward slide in at the bottom. Colors next to the numpad does the same '
-          'for the colour keys.',
-    ),
-    TourStep(
-      [_numpadKey],
-      'Numpad and more keys',
-      'Channel numbers, Guide, Info, subtitles and an OK key. Next opens Settings.',
-    ),
-  ];
+      TourStep(
+        [_gearKey],
+        'Settings',
+        'Shortcuts, themes and the rest live behind the gear. The tour continues in there.',
+      ),
+      TourStep(
+        [_shortcutsKey],
+        'App shortcuts',
+        'These launch apps on the TV. You pick them in Settings, up to eight.',
+      ),
+    ];
+    final buttons = [
+      TourStep(
+        [_powerKey, _statusDotKey],
+        'Power',
+        _hasIrEmitter
+            ? "Turns the TV on from standby over the network, or with the phone's IR blaster. "
+                  'The dot in the corner shows whether the TV is on.'
+            : 'Turns the TV on from standby over the network. '
+                  'The dot in the corner shows whether the TV is on.',
+      ),
+      if (_controller.padInsteadOfDpad)
+        TourStep(
+          [_dpadKey],
+          'D-pad',
+          'The touchpad stands in for the d-pad here. Tap this to swap the arrows and OK in; '
+              'tap anywhere else to swap back.',
+        )
+      else
+        TourStep(
+          [_touchpadKey],
+          'Touchpad',
+          'Tap and drag straight from this button to move the pointer. Hold it for a moment to lock the '
+              'touchpad open; Back closes it.',
+        ),
+      TourStep(
+        [_keyboardKey],
+        'Keyboard',
+        'Type on the phone and send, or pick Direct to type straight on the TV. Works in the TV\'s '
+            'search and browser; YouTube and Netflix only accept their own on-screen keyboard.',
+      ),
+      TourStep(
+        [_volumePillKey],
+        'Volume',
+        "Tap the ends to step, or drag anywhere on the pill to slide. The phone's volume keys work here too.",
+      ),
+      TourStep(
+        [_mediaKey],
+        'Media keys',
+        'Rewind, play, pause and forward slide in at the bottom.${_colorsTourNote()}',
+      ),
+      TourStep(
+        [_numpadKey],
+        'Numpad and more keys',
+        'Channel numbers, Guide, Info, subtitles and an OK key.',
+      ),
+    ];
+    final onRemote = buttons.where((step) => _boxOf(step.targets.first) != null).toList()
+      ..sort((a, b) {
+        final first = _centreOf(a.targets.first), second = _centreOf(b.targets.first);
+        // Buttons of one row read left to right
+        return (first.dy - second.dy).abs() > 20 ? first.dy.compareTo(second.dy) : first.dx.compareTo(second.dx);
+      });
+    final steps = [...header.where((step) => _boxOf(step.targets.first) != null), ...onRemote];
+    final last = steps.removeLast();
+    return [...steps, TourStep(last.targets, last.title, '${last.body} Next opens Settings.')];
+  }
+
+  String _colorsTourNote() {
+    if (!_controller.buttons.ids.contains('colors')) return '';
+    final besideNumpad = _controller.buttons.bottom.any((row) => row.join(' ').contains('numpad colors'));
+    return ' Colors${besideNumpad ? ' next to the numpad' : ''} does the same for the colour keys.';
+  }
+
+  RenderBox? _boxOf(GlobalKey key) {
+    final box = key.currentContext?.findRenderObject();
+    return box is RenderBox && box.attached && box.hasSize && box.size.width > 0 ? box : null;
+  }
+
+  Offset _centreOf(GlobalKey key) {
+    final box = _boxOf(key)!;
+    return box.localToGlobal(box.size.center(Offset.zero));
+  }
 
   /// Runs the remote's leg of the tour when setup or Settings asked for it;
   /// finishing it hands over to the Settings leg.
@@ -349,11 +395,15 @@ class _MainScreenState extends State<MainScreen>
       _tourRunning = false;
       return;
     }
-    if (_numpadOpen || _dpadSwapped) {
+    if (_numpadOpen || _dpadSwapped || _slideRow != _SlideRow.none) {
       setState(() {
         _numpadOpen = false;
         _dpadSwapped = false;
+        _slideRow = _SlideRow.none;
       });
+      // The steps are picked by what is on screen
+      await WidgetsBinding.instance.endOfFrame;
+      if (!mounted) return;
     }
     final completed = await showSpotlightTour(
       context,
@@ -425,6 +475,8 @@ class _MainScreenState extends State<MainScreen>
     await _maybeStartTour();
   }
 
+  void _showNumpad() => setState(() => _numpadOpen = true);
+
   void _openSlideRow(_SlideRow row) {
     Haptics.light();
     if (!_slideRowJustDismissed) {
@@ -437,8 +489,17 @@ class _MainScreenState extends State<MainScreen>
     return box is RenderBox && box.attached && (box.localToGlobal(Offset.zero) & box.size).contains(position);
   }
 
+  // A button must not change its name or size under a finger
+  void _onRootPointerGone(PointerEvent event) {
+    if (_fingers > 0) _fingers--;
+    if (_fingers > 0 || !_heldBack) return;
+    _heldBack = false;
+    if (mounted) setState(() {});
+  }
+
   // Same rule as the colour/media row: the ring stays until a tap lands outside it
   void _onRootPointerDown(PointerDownEvent event) {
+    _fingers++;
     _dpadJustDismissed = false;
     if (_dpadSwapped && !_hitsKey(_dpadRingKey, event.position)) {
       setState(() {
@@ -490,6 +551,8 @@ class _MainScreenState extends State<MainScreen>
     Haptics.light();
     final (inputs, error) = await _controller.client.getInputs();
     if (!mounted) return;
+    // The list it cached is what input buttons are named by
+    setState(() {});
     if (error != null || inputs.isEmpty) {
       showToast(context, error ?? 'No inputs found');
       return;
@@ -686,6 +749,8 @@ class _MainScreenState extends State<MainScreen>
               bottom: false,
               child: Listener(
                 onPointerDown: _onRootPointerDown,
+                onPointerUp: _onRootPointerGone,
+                onPointerCancel: _onRootPointerGone,
                 behavior: HitTestBehavior.translucent,
                 child: Stack(
                   key: _rootKey,
@@ -744,32 +809,81 @@ class _MainScreenState extends State<MainScreen>
   }
 
   Widget _buildMainColumn(ThemeConfig theme, MainDims dims) {
+    final buttons = _remoteButtons(theme, dims);
+    Widget padded(Widget child) =>
+        Padding(padding: EdgeInsets.symmetric(horizontal: dims.mainPadH), child: child);
     return FillViewportPage(
-      padding: EdgeInsets.fromLTRB(dims.mainPadH, 16, dims.mainPadH, 48),
+      // The side margins are each row's own, since a crowded one uses narrower
+      padding: const EdgeInsets.fromLTRB(0, 16, 0, 48),
       children: [
-        _title(theme),
+        padded(_title(theme)),
         const Spacer(),
-        ShortcutsRow(key: _shortcutsKey, controller: _controller),
+        padded(ShortcutsRow(key: _shortcutsKey, controller: _controller)),
         const Spacer(),
-        _powerRow(theme),
+        buttons.topRows(),
         const Spacer(),
-        Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Transform.translate(
-              offset: const Offset(0, 8),
-              child: _homeMuteInputRow(theme, dims),
-            ),
-            _pillsAndDpadRow(theme, dims),
-            Transform.translate(
-              offset: const Offset(0, -8),
-              child: _backMenuRow(theme, dims),
-            ),
-          ],
+        padded(
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Transform.translate(offset: const Offset(0, 8), child: buttons.dialAbove()),
+              _pillsAndDpadRow(theme, dims),
+              Transform.translate(offset: const Offset(0, -8), child: buttons.dialBelow()),
+            ],
+          ),
         ),
         const Spacer(),
-        _bottomArea(theme),
+        buttons.bottomRows(slideRow: _slideRowContent(theme), slideRowKey: _slideRowKey),
       ],
+    );
+  }
+
+  RemoteButtons _remoteButtons(ThemeConfig theme, MainDims dims) {
+    final tv = widget.pictureOf ?? TvStore.activeId(_controller.prefs);
+    if (tv != _drawnTv) {
+      _drawnTv = tv;
+      _drawn.clear();
+    }
+    final finder = ActionFinder(
+      client: _controller.client,
+      tvId: tv,
+      layout: _controller.buttons,
+      hasIr: _hasIrEmitter,
+      installed: _controller.installedApps,
+    );
+    return RemoteButtons(
+      context: context,
+      theme: theme,
+      dims: dims,
+      controller: _controller,
+      touchpad: _touchpad,
+      layout: _controller.buttons,
+      resolve: (id) {
+        final fresh = finder.resolve(id);
+        final before = _drawn[id];
+        if (_fingers > 0 &&
+            before != null &&
+            (before.action.name != fresh.action.name || before.missing != fresh.missing)) {
+          _heldBack = true;
+          return before;
+        }
+        return _drawn[id] = fresh;
+      },
+      actions: _ScreenActions(this),
+      hasIr: _hasIrEmitter,
+      mediaOpen: _slideRow == _SlideRow.media,
+      onDpad: () {
+        if (!_dpadJustDismissed) setState(() => _dpadSwapped = true);
+      },
+      cellKeys: _cellKeys,
+      tourKeys: {
+        'power': _powerKey,
+        'touchpad': _touchpadKey,
+        'keyboard': _keyboardKey,
+        'media': _mediaKey,
+        'numpad': _numpadKey,
+      },
+      dpadTourKey: _dpadKey,
     );
   }
 
@@ -823,93 +937,6 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
-  Widget _powerRow(ThemeConfig theme) {
-    final gap = SizedBox(width: MainDims.powerRowGap(context));
-    // Flexible: at large font sizes a label wraps instead of overflowing the row
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      // A wrapped label must not lift its button
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Flexible(
-          child: CircleButton(
-            circleKey: _powerKey,
-            size: 68,
-            color: const Color(0xFFE53935),
-            label: 'Power',
-            labelColor: theme.secondaryText,
-            labelFontSize: 11,
-            labelTopMargin: 5,
-            semanticLabel: 'Power',
-            onTap: () => unawaited(_controller.tapPower()),
-            onLongPress: _hasIrEmitter ? _onPowerLongPress : null,
-            child: const AppIcon('ic_power', size: 24),
-          ),
-        ),
-        gap,
-        Flexible(
-          child: _controller.padInsteadOfDpad
-              ? CircleButton(
-                  circleKey: _dpadKey,
-                  size: 68,
-                  color: theme.circleBtnBg,
-                  label: 'D-pad',
-                  labelColor: theme.secondaryText,
-                  labelTopMargin: 5,
-                  semanticLabel: 'D-pad',
-                  onTap: () {
-                    Haptics.light();
-                    if (!_dpadJustDismissed) setState(() => _dpadSwapped = true);
-                  },
-                  child: AppIcon('ic_dpad', size: 28, color: theme.circleBtnIconTint),
-                )
-              : Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    TouchpadButton(key: _touchpadKey, controller: _touchpad),
-                    const SizedBox(height: 5),
-                    Text(
-                      'Touchpad',
-                      style: TextStyle(fontSize: 11, color: theme.secondaryText),
-                    ),
-                  ],
-                ),
-        ),
-        gap,
-        Flexible(
-          child: CircleButton(
-            circleKey: _keyboardKey,
-            size: 68,
-            color: theme.circleBtnBg,
-            label: 'Keyboard',
-            labelColor: theme.secondaryText,
-            labelTopMargin: 5,
-            semanticLabel: 'Keyboard',
-            onTap: _openKeyboard,
-            child: AppIcon(
-              'ic_keyboard',
-              size: 28,
-              color: theme.circleBtnIconTint,
-            ),
-          ),
-        ),
-        gap,
-        Flexible(
-          child: CircleButton(
-            size: 68,
-            color: theme.circleBtnBg,
-            label: 'Play/Pause',
-            labelColor: theme.secondaryText,
-            labelTopMargin: 5,
-            semanticLabel: 'Play/Pause',
-            onTap: () => unawaited(_controller.tapPlayPause()),
-            child: AppIcon('ic_play_pause', size: 28, color: theme.circleBtnIconTint),
-          ),
-        ),
-      ],
-    );
-  }
-
   void _onPowerLongPress() {
     Haptics.heavy();
     unawaited(Ir.transmit(38000, Ir.necPattern(Ir.lgPowerCode)));
@@ -937,137 +964,6 @@ class _MainScreenState extends State<MainScreen>
     } finally {
       _wakeHintShowing = false;
     }
-  }
-
-  Widget _iconCell({
-    required ThemeConfig theme,
-    required double size,
-    required String icon,
-    required double iconSize,
-    required String label,
-    required String semanticLabel,
-    required double labelTopMargin,
-    VoidCallback? onTap,
-    VoidCallback? onLongPress,
-    Color? background,
-    Color? iconColor,
-    Key? circleKey,
-  }) {
-    return CircleButton(
-      circleKey: circleKey,
-      size: size,
-      color: background ?? theme.circleBtnBg,
-      label: label,
-      labelColor: theme.secondaryText,
-      labelTopMargin: labelTopMargin,
-      semanticLabel: semanticLabel,
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: AppIcon(
-        icon,
-        size: iconSize,
-        color: iconColor ?? theme.circleBtnIconTint,
-      ),
-    );
-  }
-
-  Widget _homeMuteInputRow(ThemeConfig theme, MainDims dims) {
-    final muted = _controller.currentMuted;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(width: dims.pillMirror),
-        _iconCell(
-          theme: theme,
-          size: 52,
-          icon: 'ic_home',
-          iconSize: 24,
-          label: 'Home',
-          semanticLabel: 'Home',
-          labelTopMargin: 4,
-          onTap: () => unawaited(_controller.pressSimple('HOME')),
-        ),
-        SizedBox(width: dims.dpadTopGap),
-        _iconCell(
-          theme: theme,
-          size: 52,
-          icon: 'ic_mute',
-          iconSize: 28,
-          label: 'Mute',
-          semanticLabel: 'Mute',
-          labelTopMargin: 4,
-          background: muted ? theme.btnAccentBg : theme.circleBtnBg,
-          iconColor: muted ? theme.btnAccentText : theme.circleBtnIconTint,
-          onTap: () => unawaited(_controller.toggleMute()),
-        ),
-        SizedBox(width: dims.dpadTopGap),
-        _iconCell(
-          theme: theme,
-          size: 52,
-          icon: 'ic_input',
-          iconSize: 24,
-          label: 'Input',
-          semanticLabel: 'Input Source',
-          labelTopMargin: 4,
-          onTap: () => unawaited(_openInputPicker()),
-        ),
-        SizedBox(width: dims.pillMirror),
-      ],
-    );
-  }
-
-  Widget _backMenuRow(ThemeConfig theme, MainDims dims) {
-    final mediaOpen = _slideRow == _SlideRow.media;
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: [
-        SizedBox(width: dims.pillMirror),
-        _iconCell(
-          theme: theme,
-          size: 52,
-          icon: 'ic_back',
-          iconSize: 24,
-          label: 'Back',
-          semanticLabel: 'Back',
-          labelTopMargin: 4,
-          onTap: () => unawaited(_controller.pressSimple('BACK')),
-          onLongPress: () => unawaited(_controller.pressSimple('EXIT')),
-        ),
-        // The Media button sits in the gap under the d-pad
-        SizedBox(
-          width: dims.dpadBottomGap,
-          child: Center(
-            child: _iconCell(
-              theme: theme,
-              circleKey: _mediaKey,
-              size: 52,
-              icon: 'ic_film',
-              iconSize: 28,
-              // Inverted from the theme: on light themes the resting button
-              // is already white, so a fixed white would not show
-              background: mediaOpen ? theme.primaryText : theme.circleBtnBg,
-              iconColor: mediaOpen ? theme.windowBg : theme.circleBtnIconTint,
-              label: 'Media',
-              semanticLabel: 'Media keys',
-              labelTopMargin: 4,
-              onTap: () => _openSlideRow(_SlideRow.media),
-            ),
-          ),
-        ),
-        _iconCell(
-          theme: theme,
-          size: 52,
-          icon: 'ic_settings',
-          iconSize: 24,
-          label: 'Menu',
-          semanticLabel: 'Settings',
-          labelTopMargin: 4,
-          onTap: () => unawaited(_controller.pressSimple('MENU')),
-          onLongPress: () => unawaited(_controller.pressSimple('HOME')),
-        ),
-        SizedBox(width: dims.pillMirror),
-      ],
-    );
   }
 
   Widget _pillsAndDpadRow(ThemeConfig theme, MainDims dims) {
@@ -1136,11 +1032,11 @@ class _MainScreenState extends State<MainScreen>
     );
   }
 
-  Widget _bottomArea(ThemeConfig theme) {
+  /// The colour or media keys while they are in, else null.
+  Widget? _slideRowContent(ThemeConfig theme) {
     switch (_slideRow) {
       case _SlideRow.colors:
         return Row(
-          key: _slideRowKey,
           children: [
             Expanded(child: _colorCell(theme, const Color(0xFFE53935), 'Red')),
             Expanded(
@@ -1154,7 +1050,6 @@ class _MainScreenState extends State<MainScreen>
         );
       case _SlideRow.media:
         return Row(
-          key: _slideRowKey,
           children: [
             Expanded(child: _mediaCell(theme, 'ic_rewind', 'Rewind', 'REWIND')),
             Expanded(child: _mediaCell(theme, 'ic_play', 'Play', 'PLAY')),
@@ -1171,106 +1066,8 @@ class _MainScreenState extends State<MainScreen>
           ],
         );
       case _SlideRow.none:
-        break;
+        return null;
     }
-    return Row(
-      key: _slideRowKey,
-      children: [
-        Expanded(
-          child: _bottomCell(
-            theme: theme,
-            icon: 'ic_screen_off',
-            iconSize: 24,
-            label: 'Screen Off',
-            semanticLabel: 'Screen Off',
-            active: _controller.currentScreenOff,
-            onTap: () => unawaited(_controller.tapScreenOff()),
-          ),
-        ),
-        Expanded(
-          child: _bottomCell(
-            theme: theme,
-            icon: 'ic_picture',
-            iconSize: 24,
-            label: 'Picture',
-            semanticLabel: 'Picture Mode',
-            onTap: () => unawaited(_openPicturePicker()),
-          ),
-        ),
-        Expanded(child: _numpadCell(theme)),
-        Expanded(
-          child: _bottomCell(
-            theme: theme,
-            icon: 'ic_colors',
-            iconSize: 28,
-            label: 'Colors',
-            semanticLabel: 'Color Buttons',
-            tint: false,
-            onTap: () => _openSlideRow(_SlideRow.colors),
-          ),
-        ),
-        Expanded(
-          child: _bottomCell(
-            theme: theme,
-            icon: 'ic_sound',
-            iconSize: 28,
-            label: 'Sound',
-            semanticLabel: 'Sound Mode',
-            onTap: () => unawaited(_openSoundPicker()),
-          ),
-        ),
-      ],
-    );
-  }
-
-  Widget _bottomCell({
-    required ThemeConfig theme,
-    required String icon,
-    required double iconSize,
-    required String label,
-    required String semanticLabel,
-    VoidCallback? onTap,
-    bool active = false,
-    bool tint = true,
-  }) {
-    final bg = active ? theme.btnAccentBg : theme.circleBtnBg;
-    final iconColor = !tint
-        ? null
-        : (active ? theme.btnAccentText : theme.circleBtnIconTint);
-    return CircleButton(
-      size: 56,
-      color: bg,
-      label: label,
-      labelColor: theme.secondaryText,
-      labelTopMargin: 5,
-      semanticLabel: semanticLabel,
-      onTap: onTap,
-      child: AppIcon(icon, size: iconSize, color: iconColor),
-    );
-  }
-
-  Widget _numpadCell(ThemeConfig theme) {
-    return CircleButton(
-      circleKey: _numpadKey,
-      size: 56,
-      color: theme.circleBtnBg,
-      label: 'Numpad',
-      labelColor: theme.secondaryText,
-      labelTopMargin: 5,
-      semanticLabel: 'Numpad',
-      onTap: () {
-        Haptics.light();
-        setState(() => _numpadOpen = true);
-      },
-      child: Text(
-        '123',
-        style: TextStyle(
-          fontSize: 15,
-          fontWeight: FontWeight.bold,
-          color: theme.primaryText,
-        ),
-      ),
-    );
   }
 
   Widget _colorCell(ThemeConfig theme, Color color, String label) {
@@ -1293,19 +1090,127 @@ class _MainScreenState extends State<MainScreen>
     String keyCode, {
     String? semantic,
   }) {
-    return _bottomCell(
-      theme: theme,
-      icon: icon,
-      iconSize: 24,
+    return CircleButton(
+      size: 56,
+      color: theme.circleBtnBg,
       label: label,
+      labelColor: theme.secondaryText,
+      labelTopMargin: 5,
       semanticLabel: semantic ?? label,
       onTap: () => unawaited(
         keyCode == 'PLAY' || keyCode == 'PAUSE'
             ? _controller.pressPlayKey(keyCode)
             : _controller.pressSimple(keyCode),
       ),
+      child: AppIcon(icon, size: 24, color: theme.circleBtnIconTint),
     );
   }
+
+  Future<void> _openServiceMenu() async {
+    Haptics.light();
+    _controller.suspendHeal();
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => ServiceMenuWifiScreen(link: ClientServiceLink(_controller.client)),
+      ),
+    );
+    await _afterReturn();
+  }
+}
+
+/// What the remote's buttons do on this screen.
+class _ScreenActions implements RemoteActions {
+  const _ScreenActions(this._screen);
+
+  final _MainScreenState _screen;
+
+  RemoteController get _controller => _screen._controller;
+
+  @override
+  void press(String key) => unawaited(_controller.pressSimple(key));
+
+  @override
+  void playKey(String key) => unawaited(_controller.pressPlayKey(key));
+
+  @override
+  void power() => unawaited(_controller.tapPower());
+
+  @override
+  void powerIr() => _screen._onPowerLongPress();
+
+  @override
+  void playPause() => unawaited(_controller.tapPlayPause());
+
+  @override
+  void toggleMute() => unawaited(_controller.toggleMute());
+
+  @override
+  void stepVolume(bool up) {
+    Haptics.light();
+    up ? _controller.volumeTapUp() : _controller.volumeTapDown();
+  }
+
+  @override
+  void stepBrightness(bool up) {
+    Haptics.light();
+    up ? _controller.brightnessTapUp() : _controller.brightnessTapDown();
+  }
+
+  @override
+  void channel(bool up) => unawaited(up ? _controller.channelUp() : _controller.channelDown());
+
+  @override
+  void liveTv() => unawaited(_controller.sendCommand(() => _controller.client.launchApp(liveTvApp)));
+
+  @override
+  void launchApp(String appId, String title) => unawaited(_controller.launchShortcut(TvApp(appId, title)));
+
+  // The antenna is an app to webOS, though the Input picker lists it
+  @override
+  void switchInput(String inputId) => unawaited(
+    _controller.sendCommand(
+      () => inputId == liveTvApp
+          ? _controller.client.launchApp(inputId)
+          : _controller.client.switchInput(inputId),
+    ),
+  );
+
+  @override
+  void screenOff() => unawaited(_controller.tapScreenOff());
+
+  @override
+  void setSoundMode(String mode) =>
+      unawaited(_controller.sendCommand(() => _controller.client.setSoundMode(mode)));
+
+  @override
+  void setPictureMode(String mode) => unawaited(_controller.setPictureMode(mode));
+
+  @override
+  void openInputs() => unawaited(_screen._openInputPicker());
+
+  @override
+  void openKeyboard() => _screen._openKeyboard();
+
+  @override
+  void openPictureModes() => unawaited(_screen._openPicturePicker());
+
+  @override
+  void openSoundModes() => unawaited(_screen._openSoundPicker());
+
+  @override
+  void openColorKeys() => _screen._openSlideRow(_SlideRow.colors);
+
+  @override
+  void openMediaKeys() => _screen._openSlideRow(_SlideRow.media);
+
+  @override
+  void openNumpad() {
+    Haptics.light();
+    _screen._showNumpad();
+  }
+
+  @override
+  void openServiceMenu() => unawaited(_screen._openServiceMenu());
 }
 
 /// Owns its controller so it outlives the dialog's closing transition (see

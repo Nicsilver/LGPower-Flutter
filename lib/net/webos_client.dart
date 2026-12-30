@@ -863,15 +863,15 @@ class WebOsClient {
     return result;
   }
 
-  String _inputsCacheKey() {
-    final id = TvStore.activeId(prefs);
+  String _inputsCacheKey([String? tvId]) {
+    final id = tvId ?? TvStore.activeId(prefs);
     return id == null ? 'inputs_cache' : 'inputs_cache_$id';
   }
 
   /// Last list the TV gave us, so the wake picker still offers inputs while
   /// the TV is off.
-  List<InputSource> cachedInputs() {
-    final json = prefs.getString(_inputsCacheKey());
+  List<InputSource> cachedInputs([String? tvId]) {
+    final json = prefs.getString(_inputsCacheKey(tvId));
     if (json == null) return const [];
     try {
       final arr = jsonDecode(json) as List<dynamic>;

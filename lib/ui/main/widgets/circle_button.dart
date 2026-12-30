@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show OverflowBoxFit;
 
 import 'press_scale.dart';
 
@@ -22,7 +23,21 @@ class CircleButton extends StatelessWidget {
     this.onLongPress,
     this.pressedScale = 0.82,
     this.circleKey,
+    this.labelOneLine = false,
+    this.labelWidth,
+    this.circleBuilder,
   });
+
+  /// Cuts the label off where a wrapped one would take a second line.
+  final bool labelOneLine;
+
+  /// Lets a one-line label be this wide without making the whole control wider
+  /// than the circle.
+  final double? labelWidth;
+
+  /// Replaces the tap handling around the circle, for a button that answers to
+  /// the finger itself.
+  final Widget Function(Widget circle)? circleBuilder;
 
   /// Marks the circle alone (not the label) so the tour can ring it.
   final Key? circleKey;
@@ -41,27 +56,43 @@ class CircleButton extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final circle = PressScale(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      pressedScale: pressedScale,
-      semanticLabel: semanticLabel,
-      child: Container(
-        key: circleKey,
-        width: size,
-        height: size,
-        alignment: Alignment.center,
-        decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        child: child,
-      ),
+    final face = Container(
+      key: circleKey,
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+      child: child,
     );
+    final circle =
+        circleBuilder?.call(face) ??
+        PressScale(
+          onTap: onTap,
+          onLongPress: onLongPress,
+          pressedScale: pressedScale,
+          semanticLabel: semanticLabel,
+          child: face,
+        );
     if (label == null) return circle;
+    final oneLine = labelOneLine || labelWidth != null;
+    final text = Text(
+      label!,
+      maxLines: oneLine ? 1 : null,
+      overflow: oneLine ? TextOverflow.ellipsis : null,
+      style: TextStyle(fontSize: labelFontSize, color: labelColor),
+    );
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         circle,
         SizedBox(height: labelTopMargin),
-        Text(label!, style: TextStyle(fontSize: labelFontSize, color: labelColor)),
+        if (labelWidth == null)
+          text
+        else
+          SizedBox(
+            width: size,
+            child: OverflowBox(maxWidth: labelWidth, fit: OverflowBoxFit.deferToChild, child: text),
+          ),
       ],
     );
   }

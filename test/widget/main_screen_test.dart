@@ -30,6 +30,8 @@ import 'package:lgpower/ui/main/widgets/touchpad_overlay.dart';
 import 'package:lgpower/ui/settings/settings_screen.dart';
 import 'package:lgpower/ui/widgets/picker_sheet.dart';
 
+import 'custom_buttons.dart' as custom_buttons;
+
 const _packageInfoChannel = MethodChannel(
   'dev.fluttercommunity.plus/package_info',
 );
@@ -956,4 +958,7 @@ void main() {
       expect(find.text('Remote'), findsOneWidget);
     });
   });
+
+  // Last: it loads a real font, which stays for the rest of the file
+  group('buttons from a layout', custom_buttons.main);
 }

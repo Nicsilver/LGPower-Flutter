@@ -3,6 +3,9 @@ import 'dart:math';
 
 import 'package:flutter/foundation.dart';
 
+import '../../core/button_actions.dart';
+import '../../core/button_layout.dart';
+import '../../core/button_store.dart';
 import '../../core/haptics.dart';
 import '../../core/now_playing.dart';
 import '../../core/play_toggle.dart';
@@ -84,6 +87,15 @@ class RemoteController extends ChangeNotifier {
 
   /// The active TV's name, shown as the remote's title.
   String tvName = 'TV Remote';
+
+  /// The full remote's buttons for the active TV.
+  ButtonLayout buttons = ButtonLayout.defaults;
+
+  // The TV the state on screen belongs to
+  String? _resumedTv;
+
+  // By TV id, from the TV's own app list
+  final _installed = <String?, Map<String, String>>{};
 
   int _wakeGen = 0;
   bool _discovering = false;
@@ -176,7 +188,12 @@ class RemoteController extends ChangeNotifier {
       debugPrint('resumeConnection failed: $e');
     }
     TvStore.syncFromLive(prefs);
+    // Settings can change the TV behind the remote's back
+    final tv = TvStore.activeId(prefs);
+    if (_resumedTv != null && tv != _resumedTv) _forgetTv();
+    _resumedTv = tv;
     tvName = TvStore.activeName(prefs);
+    _loadButtons();
     rightPill = RightPill.get(prefs);
     padInsteadOfDpad = prefs.padInsteadOfDpad;
     volumeSwipe = prefs.volumeSwipe;
@@ -191,6 +208,7 @@ class RemoteController extends ChangeNotifier {
     _notify();
     if (!_healSuspended) _heal.begin();
     startWatching();
+    if (tvConnected) unawaited(_readInstalledApps());
   }
 
   /// onPause: stop the presence watch and the level poll. The drag send
@@ -223,15 +241,74 @@ class RemoteController extends ChangeNotifier {
   Future<void> switchTv(String id) async {
     onPause();
     TvStore.switchTo(prefs, id);
+    _forgetTv();
+    await onResume();
+  }
+
+  void _forgetTv() {
     currentVolume = null;
     currentMuted = false;
     currentBrightness = null;
     currentScreenOff = false;
+    _screenOffTentative = false;
     status = TvStatus.checking;
     // Answers still on their way are the old TV's
     _volumeSync.outdate();
     _brightnessSync.outdate();
-    await onResume();
+  }
+
+  // ---------------------------------------------------------------------
+  // The full remote's buttons
+  // ---------------------------------------------------------------------
+
+  // The same object while nothing changed, so each button keeps its key
+  void _loadButtons() {
+    final saved = ButtonStore.load(prefs, TvStore.activeId(prefs));
+    if (saved != buttons) buttons = saved;
+  }
+
+  /// Saves [layout] for the active TV and draws it.
+  void changeButtons(ButtonLayout layout) {
+    final tv = TvStore.activeId(prefs);
+    if (tv != null) ButtonStore.save(prefs, tv, layout);
+    buttons = layout;
+    _notify();
+    if (tvConnected) unawaited(_readInstalledApps());
+  }
+
+  /// The active TV's apps by id, once it has been asked.
+  Map<String, String>? get installedApps => _installed[TvStore.activeId(prefs)];
+
+  /// For whoever fetches the TV's app list.
+  void setInstalledApps(String? tvId, Iterable<TvApp> apps) {
+    final read = {for (final app in apps) app.id: app.title};
+    if (mapEquals(read, _installed[tvId])) return;
+    _installed[tvId] = read;
+    _notify();
+  }
+
+  // Only a remote with app buttons is worth the question
+  Future<void> _readInstalledApps() async {
+    final onRemote = {
+      for (final id in buttons.ids)
+        if (id.startsWith(ButtonActions.appPrefix)) id.substring(ButtonActions.appPrefix.length),
+    };
+    if (onRemote.isEmpty) return;
+    final tv = TvStore.activeId(prefs);
+    final ip = client.tvIp;
+    final (apps, error) = await client.listApps();
+    if (_disposed || error != null || ip != client.tvIp || tv != TvStore.activeId(prefs)) return;
+    setInstalledApps(tv, apps);
+    unawaited(client.cacheMissingIcons(
+      apps.where((app) => onRemote.contains(app.id)),
+      onCached: (_) => _notify(),
+    ));
+  }
+
+  // Input buttons are named by the list this caches
+  Future<void> _readInputs() async {
+    final (_, error) = await client.getInputs();
+    if (error == null) _notify();
   }
 
   void renameTv(String id, String name) {
@@ -379,6 +456,7 @@ class RemoteController extends ChangeNotifier {
     for (final app in apps) {
       _appTitles[app.id] = app.title;
     }
+    setInstalledApps(TvStore.activeId(prefs), apps);
     _notify();
   }
 
@@ -512,7 +590,8 @@ class RemoteController extends ChangeNotifier {
     if (nowConnected && !wasConnected) {
       // Refreshes the cached input list so the after-wake picker has it with
       // the TV off
-      unawaited(client.getInputs());
+      unawaited(_readInputs());
+      unawaited(_readInstalledApps());
     }
     if (!nowConnected && wasConnected) _stopLevelsPoll();
     _notify();

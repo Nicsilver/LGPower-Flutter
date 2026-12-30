@@ -57,6 +57,21 @@ class LayoutFakeClient extends FakeWebOsClient {
     return const Success();
   }
 
+  /// Sound and picture modes set, as `sound movie`.
+  final modeCalls = <String>[];
+
+  @override
+  Future<Result> setSoundMode(String mode) async {
+    modeCalls.add('sound $mode');
+    return const Success();
+  }
+
+  @override
+  Future<Result> setPictureMode(String mode) async {
+    modeCalls.add('picture $mode');
+    return const Success();
+  }
+
   @override
   Future<Result> turnOff() async {
     powerOffs++;
