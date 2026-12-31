@@ -986,11 +986,11 @@ class WebOsClient {
 
   late final _pacer = EditPacer(() => _clock.elapsedMilliseconds);
 
-  /// [closed]: the keyboard is gone, and with it the reports that would show a
-  /// move to another field. [followed]: more typing waits, so nothing is spent
+  /// [backspace]: key presses, not one edit. [closed]: the keyboard is gone, and
+  /// with it the reports that would show a move to another field. [followed]: more typing waits, so nothing is spent
   /// on checking what these deletes left.
   Future<TypeResult> deleteCharacters(int count,
-      {required bool Function() closed, bool Function()? followed}) async {
+      {required bool Function() closed, bool backspace = false, bool Function()? followed}) async {
     final changes = _fieldWatch.changes;
     await _resumeGate.wait(_resumeGateMax);
     // A run stays on one connection, so that losing it ends the run
@@ -999,6 +999,7 @@ class WebOsClient {
     await session.awaitReady(timeout: const Duration(seconds: 2));
     return _pacer.deleteOnTv(
       count,
+      backspace: backspace,
       field: () => _fieldWatch.changes == changes ? _fieldWatch.textLength() : null,
       followed: followed,
       stopReason: () => closed()

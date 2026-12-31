@@ -80,12 +80,16 @@ class KeyboardSession {
   int _draftSentAt = -(1 << 52);
   // Which press of the sheet's Backspace may still repeat
   int _hold = 0;
+  // The held Backspace skipped its turn, so a delete is wanted that the queue does not show
+  bool _holdWaits = false;
+  int _shortenedAt = -(1 << 52);
 
   KeyboardMode get mode => _mode;
   bool get searchOnly => _searchOnly;
   bool get sending => _sending;
+
   /// More typing waits behind the call that is out.
-  bool get typingWaits => _queue.backlog;
+  bool get typingWaits => _queue.backlog || _holdWaits;
 
   bool get direct => _mode == KeyboardMode.direct && !_searchOnly;
 
@@ -153,7 +157,7 @@ class KeyboardSession {
     if (_searchOnly || field.text.isNotEmpty) return false;
     // Emptied by the keyboard before textChanged has run
     if (_lastText.isNotEmpty) _phoneEmptied();
-    if (_backspace.press(source, at ?? _now())) _delete(1);
+    if (_backspace.press(source, at ?? _now())) _pressOnTv();
     return true;
   }
 
@@ -166,7 +170,7 @@ class KeyboardSession {
       _sync(-1, -1);
       field.render();
     } else {
-      _delete(1);
+      _pressOnTv();
     }
   }
 
@@ -176,9 +180,14 @@ class KeyboardSession {
 
   void _repeatBackspace(int press, bool Function() held) {
     // Skipped rather than queued while the TV is behind, so nothing runs on after the release
-    if (!_queue.deletePending) backspaceButton();
+    _holdWaits = _queue.deletePending;
+    if (!_holdWaits) backspaceButton();
     _later(const Duration(milliseconds: repeatMs), () {
-      if (press == _hold && held()) _repeatBackspace(press, held);
+      if (press == _hold && held()) {
+        _repeatBackspace(press, held);
+      } else {
+        _holdWaits = false;
+      }
     });
   }
 
@@ -264,9 +273,9 @@ class KeyboardSession {
     field.replace(text);
   }
 
-  void _delete(int count) {
+  void _pressOnTv() {
     _error = null;
-    _queue.add(DeleteOp(count));
+    _queue.add(const DeleteOp(1, backspace: true));
     field.render();
   }
 
@@ -276,7 +285,11 @@ class KeyboardSession {
         .replaceAll(_lineBreaks, ' ');
     final edit = TextDiff.between(_sent, target);
     _sent = target;
-    if (edit.deletes > 0) _queue.add(DeleteOp(edit.deletes));
+    final shortens = edit.deletes > 0 && edit.insert.isEmpty;
+    // A keyboard's held Backspace may go on to take several letters or a word per repeat
+    final press = shortens && (edit.deletes == 1 || _now() - _shortenedAt < _backspace.gapMs);
+    if (shortens) _shortenedAt = _now();
+    if (edit.deletes > 0) _queue.add(DeleteOp(edit.deletes, backspace: press));
     if (edit.insert.isNotEmpty) _queue.add(InsertOp(edit.insert));
   }
 

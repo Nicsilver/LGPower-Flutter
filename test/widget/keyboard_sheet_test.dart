@@ -44,7 +44,7 @@ class _Tv extends WebOsClient {
 
   @override
   Future<TypeResult> deleteCharacters(int count,
-      {required bool Function() closed, bool Function()? followed}) async {
+      {required bool Function() closed, bool backspace = false, bool Function()? followed}) async {
     deleteClosed = closed;
     calls.add('delete $count');
     for (var i = 0; i < count; i++) {

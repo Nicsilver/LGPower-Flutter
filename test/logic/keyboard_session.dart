@@ -113,7 +113,7 @@ void main() {
     final s = _Sheet(KeyboardMode.direct);
     expect(s.session.emptyBackspace(BackspaceSource.ime), isTrue);
     s.drain();
-    expect(s.sent, const [DeleteOp(1)]);
+    expect(s.sent, const [DeleteOp(1, backspace: true)]);
   });
 
   test('Direct: emptying the echo does not delete further on the TV', () {
@@ -314,7 +314,7 @@ void main() {
     s.time += 700;
     expect(s.session.emptyBackspace(BackspaceSource.ime), isTrue);
     s.drain();
-    expect(s.sent, const [DeleteOp(1)]);
+    expect(s.sent, const [DeleteOp(1, backspace: true)]);
   });
 
   test('Backspace with text in the field is left to the field', () {
@@ -430,7 +430,7 @@ void main() {
     s.type('draft');
     s.session.switchMode(KeyboardMode.direct);
     s.session.emptyBackspace(BackspaceSource.key);
-    expect(s.sent, const [DeleteOp(1)]);
+    expect(s.sent, const [DeleteOp(1, backspace: true)]);
   });
 
   test('lifting the refusal brings the modes back without claiming an echo', () {
@@ -478,9 +478,46 @@ void main() {
     for (var i = 0; i < 5; i++) {
       s.pass(KeyboardSession.repeatMs);
     }
-    expect(s.sent.skip(1), List.filled(4, const DeleteOp(1)));
+    expect(s.sent.skip(1), List.filled(4, const DeleteOp(1, backspace: true)));
     expect(s.field.text, 'ab');
     expect(s.tv(), 'ab');
+  });
+
+  test('only backspaces on the phone count as presses', () {
+    final s = _Sheet(KeyboardMode.direct);
+    s.type('one two three four');
+    // Held: letters, then a word per repeat
+    for (final t in ['one two three fou', 'one two three ', 'one two ']) {
+      s.time += 60;
+      s.type(t);
+    }
+    s.time += 1000;
+    // Corrected, then cut
+    s.type('one too ');
+    s.time += 1000;
+    s.type('');
+    s.drain();
+    expect(s.sent.whereType<DeleteOp>(),
+        const [DeleteOp(10, backspace: true), DeleteOp(3), DeleteOp(8)]);
+  });
+
+  test('a hold that waits for a delete calls off the leftover check', () {
+    final s = _Sheet(KeyboardMode.direct);
+    s.type('abcdef');
+    s.type('abc');
+    s.answer();
+    expect(s.session.typingWaits, isFalse);
+    var held = true;
+    s.session.holdBackspace(() => held);
+    expect(s.session.typingWaits, isTrue);
+    s.answer();
+    s.pass(KeyboardSession.repeatMs);
+    expect(s.session.typingWaits, isFalse);
+    expect(s.sent.last, const DeleteOp(1, backspace: true));
+    s.pass(KeyboardSession.repeatMs);
+    held = false;
+    s.pass(KeyboardSession.repeatMs);
+    expect(s.session.typingWaits, isFalse);
   });
 
   test('a held Backspace skips a turn while the last delete is unanswered', () {

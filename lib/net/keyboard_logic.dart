@@ -198,9 +198,9 @@ enum BackspaceSource { ime, key }
 /// Backspace that just cleared the phone's text must not run on into what was on
 /// the TV before.
 class EmptyBackspace {
-  EmptyBackspace([this._gapMs = repeatGapMs]);
+  EmptyBackspace([this.gapMs = repeatGapMs]);
 
-  final int _gapMs;
+  final int gapMs;
 
   static const samePressMs = 50;
   // Longer than the delay before a held key starts to repeat
@@ -219,7 +219,7 @@ class EmptyBackspace {
   BackspaceSource? _countedFrom;
 
   void phoneEmptied(int now, [int ignoreMs = afterEmptyMs]) =>
-      _ignoreUntil = now + max(ignoreMs, _gapMs);
+      _ignoreUntil = now + max(ignoreMs, gapMs);
 
   void reset() {
     _ignoreUntil = _never;
@@ -229,7 +229,7 @@ class EmptyBackspace {
   /// True when this press should delete on the TV.
   bool press(BackspaceSource source, int now) {
     if (source != _countedFrom && now - _countedAt < samePressMs) return false;
-    if (now < _ignoreUntil || now - _swallowedAt < _gapMs) {
+    if (now < _ignoreUntil || now - _swallowedAt < gapMs) {
       _swallowedAt = now;
       return false;
     }
@@ -250,17 +250,22 @@ const deleteGap = Duration(milliseconds: 70);
 const leftoverSettle = Duration(milliseconds: 300);
 const _leftoverPoll = Duration(milliseconds: 20);
 
-/// The focused field's text length. [reports] counts the frames that gave one,
-/// [rises] those where it grew.
-typedef TextLength = ({int length, int reports, int rises});
+/// The focused field's text length. [stalls] counts the reports in which it did
+/// not drop.
+typedef TextLength = ({int length, int stalls});
 
 /// How many of [count] deletes the TV did not take. 0 whenever that is not
-/// certain: one delete too many eats text that was meant to stay.
-int missedDeletes(int count, TextLength before, TextLength? after) {
-  // No new report, or something else wrote in the field meanwhile
-  if (after == null || after.reports == before.reports || after.rises != before.rises) return 0;
-  // No drop at all: the TV may give only a window of a long text, or not follow the deletes
-  if (after.length >= before.length) return 0;
+/// certain: one delete too many eats text that was meant to stay. [first] is the
+/// length once the first delete had its gap, [last] the one right before the
+/// last delete.
+int missedDeletes(int count, TextLength before, TextLength? first, TextLength? last, TextLength? after) {
+  if (first == null || last == null || after == null) return 0;
+  // Something else wrote in the field, or the TV put back what a delete took
+  if (after.stalls != before.stalls) return 0;
+  // Without a drop for the first delete [before] may be old, or only a window of a longer text
+  if (first.length >= before.length) return 0;
+  // Without one for the last delete its report may just be missing
+  if (after.length >= last.length) return 0;
   final int expected = max(before.length - count, 0);
   final missed = after.length - expected;
   // Dropped calls are a few; more than that says the report is not about these deletes
@@ -276,6 +281,7 @@ class EditPacer {
   final int Function() _now;
   final Future<void> Function(Duration) _sleep;
   int? _deletedAt;
+  bool _afterBackspace = false;
 
   /// Before anything that must not run into a delete.
   Future<void> awaitGap() async {
@@ -288,23 +294,31 @@ class EditPacer {
   /// [count] letters as that many deletes of one, each sent once the last was
   /// answered: webOS 1.x takes one per call whatever count says. [stopReason]
   /// is asked before each letter of a run, so the rest never reaches another
-  /// field. Deletes the TV still missed are sent once more, unless [followed]
-  /// says that more typing waits. [field] is null when the TV's report cannot
-  /// be trusted.
+  /// field. [backspace]: these are key presses, which follow each other without
+  /// the gap, because a held key repeats faster than that and would run on after
+  /// the release. Other deletes the TV missed are sent once more, unless
+  /// [followed] says that more typing waits. [field] is null when the TV's
+  /// report cannot be trusted.
   Future<TypeResult> deleteOnTv(
     int count, {
     required String? Function() stopReason,
     required Future<TypeResult> Function(int count) send,
+    bool backspace = false,
     TextLength? Function()? field,
     bool Function()? followed,
   }) async {
-    final before = count > 1 ? field?.call() : null;
+    // With two there is no delete between the first and the last that could be known as missed
+    final before = count > 2 && !backspace ? field?.call() : null;
+    TextLength? first;
+    TextLength? last;
     for (var i = 0; i < count; i++) {
-      await awaitGap();
+      if (!backspace || !_afterBackspace) await awaitGap();
       // A lone Backspace still goes out when the sheet is closed right after it
       final reason = count > 1 ? stopReason() : null;
       if (reason != null) return TypeFailed(reason);
-      final result = await _delete(send);
+      if (before != null && i == 1) first = field!();
+      if (before != null && i == count - 1) last = field!();
+      final result = await _delete(backspace, send);
       if (result is! Typed) return result;
     }
     if (before == null) return const Typed();
@@ -313,18 +327,19 @@ class EditPacer {
       if (skip()) return const Typed();
       await _sleep(_leftoverPoll);
     }
-    final missed = missedDeletes(count, before, field!());
+    final missed = missedDeletes(count, before, first, last, field!());
     for (var i = 0; i < missed; i++) {
       await awaitGap();
       if (skip()) return const Typed();
-      final result = await _delete(send);
+      final result = await _delete(false, send);
       if (result is! Typed) return result;
     }
     return const Typed();
   }
 
-  Future<TypeResult> _delete(Future<TypeResult> Function(int count) send) {
+  Future<TypeResult> _delete(bool backspace, Future<TypeResult> Function(int count) send) {
     _deletedAt = _now();
+    _afterBackspace = backspace;
     return send(1);
   }
 }
@@ -352,10 +367,14 @@ class InsertOp extends TypeOp {
 }
 
 class DeleteOp extends TypeOp {
-  const DeleteOp(this.count);
+  const DeleteOp(this.count, {this.backspace = false});
   final int count;
+
+  /// Presses of Backspace, maybe a held one, not one edit that takes several
+  /// letters.
+  final bool backspace;
   @override
-  Object get _value => count;
+  Object get _value => (count, backspace);
 }
 
 class EnterOp extends TypeOp {
@@ -399,8 +418,8 @@ class TypeQueue {
     final last = _waiting.lastOrNull;
     if (last is InsertOp && op is InsertOp) {
       _waiting.last = InsertOp(last.text + op.text);
-    } else if (last is DeleteOp && op is DeleteOp) {
-      _waiting.last = DeleteOp(last.count + op.count);
+    } else if (last is DeleteOp && op is DeleteOp && last.backspace == op.backspace) {
+      _waiting.last = DeleteOp(last.count + op.count, backspace: op.backspace);
     } else {
       _waiting.add(op);
     }

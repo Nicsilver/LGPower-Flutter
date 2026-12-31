@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -43,7 +45,14 @@ class _Field {
   /// Deletes to lose whatever their timing, by number.
   Set<int> lose = {};
   void Function()? onSleep;
-  int reports = 0;
+  int stalls = 0;
+
+  /// Letters beyond this are not in the report.
+  int window = 1 << 30;
+  late int reported = text.length;
+
+  /// Deletes the TV takes but never reports, by number.
+  Set<int> unreported = {};
   final sent = <int>[];
   final slept = <int>[];
   int? _arrivedAt;
@@ -54,7 +63,7 @@ class _Field {
     onSleep?.call();
   });
 
-  TextLength get field => (length: text.length, reports: reports, rises: 0);
+  TextLength get field => (length: min(reported, window), stalls: stalls);
 
   Future<TypeResult> delete(int count) async {
     expect(count, 1);
@@ -64,17 +73,25 @@ class _Field {
     _arrivedAt = time;
     if (!early && !lose.contains(sent.length) && text.isNotEmpty) {
       text = text.substring(0, TvBackspace.from(text, text.length));
-      reports++;
+      if (!unreported.contains(sent.length)) report();
     }
     time += roundTrip;
     return const Typed();
   }
 
+  void report() {
+    if (min(text.length, window) >= min(reported, window)) stalls++;
+    reported = text.length;
+  }
+
+  Future<TypeResult> press([int count = 1]) =>
+      pacer.deleteOnTv(count, stopReason: () => null, send: delete, backspace: true);
+
   Future<void> insert(String added) async {
     await pacer.awaitGap();
     sent.add(time);
     text += added;
-    reports++;
+    report();
     time += roundTrip;
   }
 
@@ -231,7 +248,8 @@ void main() {
   test('the queue keeps order with one call in flight and merges what waits', () {
     final c = _Calls();
     for (final op in const [
-      InsertOp('a'), InsertOp('b'), InsertOp('c'), DeleteOp(1), DeleteOp(2), InsertOp('d'),
+      InsertOp('a'), InsertOp('b'), InsertOp('c'), DeleteOp(1), DeleteOp(2),
+      DeleteOp(1, backspace: true), DeleteOp(1, backspace: true), InsertOp('d'),
       EnterOp(), EnterOp(), //
     ]) {
       c.queue.add(op);
@@ -241,7 +259,7 @@ void main() {
       c.answer();
     }
     expect(c.sent, const [
-      InsertOp('a'), InsertOp('bc'), DeleteOp(3), InsertOp('d'), EnterOp(), EnterOp(), //
+      InsertOp('a'), InsertOp('bc'), DeleteOp(3), DeleteOp(2, backspace: true), InsertOp('d'), EnterOp(), EnterOp(), //
     ]);
   });
 
@@ -318,12 +336,26 @@ void main() {
     expect(tv.slept, isEmpty);
   });
 
-  test('separate backspaces keep the gap too', () async {
-    final tv = _Field('abc');
-    await tv.run(1);
-    await tv.run(1);
-    expect(tv.text, 'a');
-    expect(tv.gaps, [70]);
+  test('a held Backspace keeps its rate and what follows it waits', () async {
+    final tv = _Field('12345678901234567890');
+    for (var i = 0; i < 4; i++) {
+      await tv.press();
+      tv.time += 50;
+    }
+    expect(tv.slept, isEmpty);
+    expect(tv.gaps, [55, 55, 55]);
+    // The keyboard was faster than the TV, so its repeats piled up
+    await tv.press(3);
+    expect(tv.gaps.skip(4), [5, 5]);
+    expect(tv.slept, isEmpty);
+    await tv.insert('x');
+    expect(tv.gaps.last, 70);
+    await tv.press();
+    await tv.run(2);
+    expect(tv.gaps.skip(8), [70, 70]);
+    // A press after another delete
+    await tv.press();
+    expect(tv.gaps.last, 70);
   });
 
   test('a closed sheet or another field during a wait ends the run', () async {
@@ -348,7 +380,7 @@ void main() {
     final one = _Field('keep1234567890')..lose = {4};
     await one.run(10);
     expect((one.text, one.sent.length), ('keep', 11));
-    final two = _Field('keep1234567890')..lose = {4, 10};
+    final two = _Field('keep1234567890')..lose = {4, 9};
     await two.run(10);
     expect((two.text, two.sent.length, two.gaps.last), ('keep', 12, 70));
     final again = _Field('keep1234567890')..lose = {4, 11};
@@ -383,22 +415,42 @@ void main() {
     }
   });
 
+  test('nothing more is deleted when the reports may be wrong', () async {
+    final cases = <String, void Function(_Field)>{
+      'the last report never came': (tv) => tv.unreported = {10},
+      'the last two never came': (tv) => tv.unreported = {9, 10},
+      'text from before was never reported': (tv) => tv.reported -= 1,
+      'only a window of the text is reported': (tv) => tv.window = tv.text.length - 1,
+      'someone typed on the TV': (tv) => tv.onSleep = () {
+            if (tv.sent.length != 5) return;
+            tv.text += 'x';
+            tv.report();
+            tv.onSleep = null;
+          },
+    };
+    for (final MapEntry(key: name, value: change) in cases.entries) {
+      final tv = _Field('keep1234567890');
+      change(tv);
+      await tv.run(10);
+      expect(tv.sent.length, 10, reason: name);
+    }
+  });
+
   test('only a certain shortfall counts', () {
-    const before = (length: 20, reports: 5, rises: 0);
-    int missed(int length, {int reports = 9, int rises = 0, int count = 10}) =>
-        missedDeletes(count, before, (length: length, reports: reports, rises: rises));
+    const before = (length: 20, stalls: 5);
+    int missed(int length, {int count = 10, int stalls = 5, int first = 19, int? last}) =>
+        missedDeletes(count, before, (length: first, stalls: 5), (length: last ?? length + 1, stalls: 5),
+            (length: length, stalls: stalls));
     expect([missed(11), missed(12), missed(10)], [1, 2, 0]);
     // Emoji take more than one unit each
     expect(missed(4), 0);
-    // No report since, something else wrote, no drop at all, more than dropped calls explain
-    expect(missed(11, reports: 5), 0);
-    expect(missed(11, rises: 1), 0);
-    expect(missed(20, count: 2), 0);
+    expect(missed(11, stalls: 6), 0);
+    expect(missed(11, first: 20), 0);
+    expect(missed(11, last: 11), 0);
+    // More than dropped calls explain
     expect(missed(13), 0);
-    expect(missedDeletes(10, before, null), 0);
     // More deletes than the field had letters: only what is still there
-    expect(
-        missedDeletes(10, (length: 6, reports: 5, rises: 0), (length: 1, reports: 9, rises: 0)), 1);
+    expect(missed(1, count: 30), 1);
   });
 
   test('the mode is remembered and starts as Type and send', () async {
