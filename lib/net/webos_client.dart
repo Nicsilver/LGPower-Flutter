@@ -18,7 +18,7 @@ import 'conn_report.dart';
 import 'field_watch.dart';
 import 'keyboard.dart';
 import 'keyboard_logic.dart'
-    show deleteFieldChanged, deleteKeyboardClosed, deleteOnTv;
+    show EditPacer, deleteFieldChanged, deleteKeyboardClosed;
 import 'picture_modes.dart';
 import 'pointer_session.dart';
 import 'power_watch.dart';
@@ -967,6 +967,7 @@ class WebOsClient {
   /// Types into the TV's focused field. A permission refusal is retried
   /// through the notification route when its effect can be seen.
   Future<TypeResult> typeText(String text) async {
+    await _pacer.awaitGap();
     _fieldWatch.inserting();
     final sent = await sendText(text);
     _fieldWatch.inserting();
@@ -983,15 +984,23 @@ class WebOsClient {
     }
   }
 
+  late final _pacer = EditPacer(() => _clock.elapsedMilliseconds);
+
   /// [closed]: the keyboard is gone, and with it the reports that would show a
-  /// move to another field.
-  Future<TypeResult> deleteCharacters(int count, {required bool Function() closed}) async {
+  /// move to another field. [followed]: more typing waits, so nothing is spent
+  /// on checking what these deletes left.
+  Future<TypeResult> deleteCharacters(int count,
+      {required bool Function() closed, bool Function()? followed}) async {
     final changes = _fieldWatch.changes;
     await _resumeGate.wait(_resumeGateMax);
     // A run stays on one connection, so that losing it ends the run
     final session = _commandSession();
-    return deleteOnTv(
+    // A delete's time has to be when it goes out, not when a connect was still running
+    await session.awaitReady(timeout: const Duration(seconds: 2));
+    return _pacer.deleteOnTv(
       count,
+      field: () => _fieldWatch.changes == changes ? _fieldWatch.textLength() : null,
+      followed: followed,
       stopReason: () => closed()
           ? deleteKeyboardClosed
           : _fieldWatch.changes != changes
@@ -1008,8 +1017,11 @@ class WebOsClient {
   bool _reportsPower(CommandSession session) =>
       session.ip == tvIp && PowerServiceMemory(prefs, TvStore.activeId(prefs)).seen;
 
-  Future<TypeResult> sendEnterKey() async =>
-      _editResult(await _execute('ssap://com.webos.service.ime/sendEnterKey'));
+  Future<TypeResult> sendEnterKey() async {
+    await _pacer.awaitGap();
+    _fieldWatch.entering();
+    return _editResult(await _execute('ssap://com.webos.service.ime/sendEnterKey'));
+  }
 
   bool _typedThroughNotification = false;
 

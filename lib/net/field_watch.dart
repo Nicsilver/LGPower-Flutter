@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'keyboard.dart';
+import 'keyboard_logic.dart';
 import 'typing_support.dart';
 
 /// Follows the TV's keyboard reports and tells when typing no longer goes to
@@ -34,6 +35,9 @@ class FieldWatch {
 
   int _deletedAt = _never;
   int _insertedAt = _never;
+  int _enteredAt = _never;
+  int _reports = 0;
+  int _rises = 0;
   // Deletes sent that no report has shown yet
   int _unseenDeletes = 0;
   bool _claimed = false;
@@ -47,6 +51,18 @@ class FieldWatch {
 
   /// Text of ours is about to be sent, or was just taken.
   void inserting() => _insertedAt = _now();
+
+  /// An Enter of ours is about to be sent; in some fields it adds a line.
+  void entering() => _enteredAt = _now();
+
+  /// The focused field's length, null while unknown or while text or an Enter
+  /// of ours may not show in it yet.
+  TextLength? textLength() {
+    final length = _length;
+    if (length == null || _focus != KeyboardFocus.focused) return null;
+    if (_now() - max(_insertedAt, _enteredAt) < leftoverSettle.inMilliseconds) return null;
+    return (length: length, reports: _reports, rises: _rises);
+  }
 
   /// The reports ended.
   void reset() {
@@ -72,6 +88,8 @@ class FieldWatch {
     if (length != null) {
       final gone = max(0, (_length ?? length) - length);
       _unseenDeletes = length == 0 ? 0 : max(0, _unseenDeletes - gone);
+      _reports++;
+      if (length > (_length ?? length)) _rises++;
       _length = length;
     } else if (focus != KeyboardFocus.unknown) {
       // A focused field without a length is a hidden one; the last field's length is not its own

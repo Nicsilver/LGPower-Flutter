@@ -169,7 +169,8 @@ class _KeyboardSheetState extends State<KeyboardSheet> implements KeyboardField 
       result = switch (op) {
         InsertOp(:final text) => await _client.typeText(text),
         SendDraftOp(:final text) => await _client.typeText(text),
-        DeleteOp(:final count) => await _client.deleteCharacters(count, closed: () => !_open),
+        DeleteOp(:final count) => await _client.deleteCharacters(count,
+            closed: () => !_open, followed: () => _session.typingWaits),
         EnterOp() => await _client.sendEnterKey(),
         SearchOp(:final text) => await _search(text),
       };

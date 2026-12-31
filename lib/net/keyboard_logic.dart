@@ -242,22 +242,91 @@ class EmptyBackspace {
 const deleteFieldChanged = 'Stopped deleting, the field on the TV changed';
 const deleteKeyboardClosed = 'Stopped deleting, the keyboard was closed';
 
-/// [count] letters as that many deletes of one, each sent once the last was
-/// answered: webOS 1.x takes one per call whatever count says. [stopReason] is
-/// asked before each letter of a run, so the rest never reaches another field.
-Future<TypeResult> deleteOnTv(
-  int count, {
-  required String? Function() stopReason,
-  required Future<TypeResult> Function(int count) send,
-}) async {
-  for (var i = 0; i < count; i++) {
-    // A lone Backspace still goes out when the sheet is closed right after it
-    final reason = count > 1 ? stopReason() : null;
-    if (reason != null) return TypeFailed(reason);
-    final result = await send(1);
-    if (result is! Typed) return result;
+/// webOS 1.x drops a delete, or keeps a letter, when the next delete or text
+/// comes sooner than this after one.
+const deleteGap = Duration(milliseconds: 70);
+
+/// How long the TV gets to report the field after a run of deletes.
+const leftoverSettle = Duration(milliseconds: 300);
+const _leftoverPoll = Duration(milliseconds: 20);
+
+/// The focused field's text length. [reports] counts the frames that gave one,
+/// [rises] those where it grew.
+typedef TextLength = ({int length, int reports, int rises});
+
+/// How many of [count] deletes the TV did not take. 0 whenever that is not
+/// certain: one delete too many eats text that was meant to stay.
+int missedDeletes(int count, TextLength before, TextLength? after) {
+  // No new report, or something else wrote in the field meanwhile
+  if (after == null || after.reports == before.reports || after.rises != before.rises) return 0;
+  // No drop at all: the TV may give only a window of a long text, or not follow the deletes
+  if (after.length >= before.length) return 0;
+  final int expected = max(before.length - count, 0);
+  final missed = after.length - expected;
+  // Dropped calls are a few; more than that says the report is not about these deletes
+  return missed >= 1 && missed <= max(2, count ~/ 10) ? missed : 0;
+}
+
+/// Keeps edits of the TV's field [deleteGap] behind the last delete. The gap
+/// counts from when that was sent, so a slow network adds nothing.
+class EditPacer {
+  EditPacer(this._now, [this._sleep = Future<void>.delayed]);
+
+  /// Milliseconds on a clock that only goes forward.
+  final int Function() _now;
+  final Future<void> Function(Duration) _sleep;
+  int? _deletedAt;
+
+  /// Before anything that must not run into a delete.
+  Future<void> awaitGap() async {
+    final at = _deletedAt;
+    if (at == null) return;
+    final wait = at + deleteGap.inMilliseconds - _now();
+    if (wait > 0) await _sleep(Duration(milliseconds: wait));
   }
-  return const Typed();
+
+  /// [count] letters as that many deletes of one, each sent once the last was
+  /// answered: webOS 1.x takes one per call whatever count says. [stopReason]
+  /// is asked before each letter of a run, so the rest never reaches another
+  /// field. Deletes the TV still missed are sent once more, unless [followed]
+  /// says that more typing waits. [field] is null when the TV's report cannot
+  /// be trusted.
+  Future<TypeResult> deleteOnTv(
+    int count, {
+    required String? Function() stopReason,
+    required Future<TypeResult> Function(int count) send,
+    TextLength? Function()? field,
+    bool Function()? followed,
+  }) async {
+    final before = count > 1 ? field?.call() : null;
+    for (var i = 0; i < count; i++) {
+      await awaitGap();
+      // A lone Backspace still goes out when the sheet is closed right after it
+      final reason = count > 1 ? stopReason() : null;
+      if (reason != null) return TypeFailed(reason);
+      final result = await _delete(send);
+      if (result is! Typed) return result;
+    }
+    if (before == null) return const Typed();
+    bool skip() => (followed?.call() ?? false) || stopReason() != null;
+    for (var waited = Duration.zero; waited < leftoverSettle; waited += _leftoverPoll) {
+      if (skip()) return const Typed();
+      await _sleep(_leftoverPoll);
+    }
+    final missed = missedDeletes(count, before, field!());
+    for (var i = 0; i < missed; i++) {
+      await awaitGap();
+      if (skip()) return const Typed();
+      final result = await _delete(send);
+      if (result is! Typed) return result;
+    }
+    return const Typed();
+  }
+
+  Future<TypeResult> _delete(Future<TypeResult> Function(int count) send) {
+    _deletedAt = _now();
+    return send(1);
+  }
 }
 
 sealed class TypeOp {
@@ -319,6 +388,9 @@ class TypeQueue {
   final void Function(TypeOp, TypeResult) _finished;
   final _waiting = <TypeOp>[];
   TypeOp? _current;
+
+  /// Something waits behind the call that is out.
+  bool get backlog => _waiting.isNotEmpty;
 
   /// A delete the TV has not answered yet, sent or still waiting.
   bool get deletePending => _current is DeleteOp || _waiting.any((op) => op is DeleteOp);

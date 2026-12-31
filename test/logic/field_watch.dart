@@ -21,6 +21,28 @@ void main() {
     watch.deleting();
   }
 
+  test('the length is only trusted once our text has shown', () {
+    expect(watch.textLength(), isNull);
+    report(6);
+    time += 1000;
+    expect(watch.textLength(), (length: 6, reports: 1, rises: 0));
+    for (final edit in [watch.inserting, watch.entering]) {
+      edit();
+      time += 299;
+      expect(watch.textLength(), isNull);
+      time += 1;
+      expect(watch.textLength()?.length, 6);
+    }
+    delete();
+    report(5);
+    report(8);
+    expect(watch.textLength(), (length: 8, reports: 3, rises: 1));
+    report(null);
+    expect(watch.textLength(), isNull);
+    report(8, focus: false);
+    expect(watch.textLength(), isNull);
+  });
+
   test("the address bar's claims after our deletes are no move", () {
     report(26);
     for (var length = 25; length >= 0; length--) {

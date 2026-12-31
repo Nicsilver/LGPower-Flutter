@@ -84,6 +84,9 @@ class KeyboardSession {
   KeyboardMode get mode => _mode;
   bool get searchOnly => _searchOnly;
   bool get sending => _sending;
+  /// More typing waits behind the call that is out.
+  bool get typingWaits => _queue.backlog;
+
   bool get direct => _mode == KeyboardMode.direct && !_searchOnly;
 
   FieldButtons get buttons {

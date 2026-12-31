@@ -31,6 +31,60 @@ class _Calls {
   }
 }
 
+/// A field on a TV [roundTrip] ms away, on a clock that only moves when
+/// something waits.
+class _Field {
+  _Field(this.text, {this.roundTrip = 5});
+
+  String text;
+  int roundTrip;
+  int time = 10000;
+
+  /// Deletes to lose whatever their timing, by number.
+  Set<int> lose = {};
+  void Function()? onSleep;
+  int reports = 0;
+  final sent = <int>[];
+  final slept = <int>[];
+  int? _arrivedAt;
+
+  late final pacer = EditPacer(() => time, (wait) async {
+    slept.add(wait.inMilliseconds);
+    time += wait.inMilliseconds;
+    onSleep?.call();
+  });
+
+  TextLength get field => (length: text.length, reports: reports, rises: 0);
+
+  Future<TypeResult> delete(int count) async {
+    expect(count, 1);
+    sent.add(time);
+    // A delete under 50 ms after the last one is lost, as on webOS 1.4
+    final early = _arrivedAt != null && time - _arrivedAt! < 50;
+    _arrivedAt = time;
+    if (!early && !lose.contains(sent.length) && text.isNotEmpty) {
+      text = text.substring(0, TvBackspace.from(text, text.length));
+      reports++;
+    }
+    time += roundTrip;
+    return const Typed();
+  }
+
+  Future<void> insert(String added) async {
+    await pacer.awaitGap();
+    sent.add(time);
+    text += added;
+    reports++;
+    time += roundTrip;
+  }
+
+  Future<TypeResult> run(int count, {bool Function()? followed, String? Function()? stop}) =>
+      pacer.deleteOnTv(count,
+          stopReason: stop ?? () => null, send: delete, field: () => field, followed: followed);
+
+  List<int> get gaps => [for (var i = 1; i < sent.length; i++) sent[i] - sent[i - 1]];
+}
+
 void main() {
   test('the diff is backspaces to the shared start, then an insert', () {
     expect(TextDiff.between('ab', 'abc'), const TextEdit(0, 'c'));
@@ -214,49 +268,137 @@ void main() {
     expect(c.sent, const [InsertOp('a'), InsertOp('c')]);
   });
 
-  test('a run is one call of one for each letter', () async {
-    var tv = 'abcdef';
-    final calls = <int>[];
-    final result = await deleteOnTv(4, stopReason: () => null, send: (n) async {
-      calls.add(n);
-      tv = tv.substring(0, TvBackspace.from(tv, tv.length));
-      return const Typed();
-    });
-    expect(result, isA<Typed>());
-    expect(tv, 'ab');
-    expect(calls, [1, 1, 1, 1]);
+  test('a run on a fast TV keeps the gap and loses nothing', () async {
+    final tv = _Field('1234567890');
+    expect(await tv.run(10), isA<Typed>());
+    expect(tv.text, '');
+    expect(tv.gaps, List.filled(9, 70));
   });
 
-  test('a lone Backspace still goes out after the sheet closes', () async {
-    var sent = 0;
-    final result = await deleteOnTv(1, stopReason: () => deleteKeyboardClosed, send: (_) async {
-      sent++;
-      return const Typed();
-    });
-    expect(result, isA<Typed>());
-    expect(sent, 1);
+  test('a slow round trip is not slowed further, a middling one waits the rest of the gap', () async {
+    final slow = _Field('abcdef', roundTrip: 120);
+    await slow.run(4, followed: () => true);
+    expect(slow.gaps, [120, 120, 120]);
+    expect(slow.slept, isEmpty);
+    final middling = _Field('abc', roundTrip: 30);
+    await middling.run(2, followed: () => true);
+    expect(middling.slept, [40]);
   });
 
-  test('a cut goes letter by letter ahead of later letters', () async {
-    final sent = <String>[];
-    late Future<void> Function() finish;
-    final queue = TypeQueue((op, done) {
+  test('text after a delete waits across the queue, with no settle before it', () async {
+    final tv = _Field('teh ');
+    late Future<void> Function() start;
+    late TypeQueue queue;
+    queue = TypeQueue((op, done) {
       if (op is DeleteOp) {
-        finish = () async => done(await deleteOnTv(op.count, stopReason: () => null, send: (n) async {
-              sent.add('delete $n');
-              return const Typed();
-            }));
+        start = () async => done(await tv.run(op.count, followed: () => queue.backlog));
       } else if (op is InsertOp) {
-        sent.add(op.text);
-        done(const Typed());
+        tv.insert(op.text).then((_) => done(const Typed()));
       }
     }, (_, _) {});
     queue.add(const DeleteOp(3));
-    queue.add(const InsertOp('x'));
+    queue.add(const InsertOp('he '));
     expect(queue.deletePending, isTrue);
-    await finish();
-    expect(sent, ['delete 1', 'delete 1', 'delete 1', 'x']);
+    await start();
+    await pumpEventQueue();
+    expect(tv.text, 'the ');
+    expect(tv.gaps, [70, 70, 70]);
     expect(queue.deletePending, isFalse);
+  });
+
+  test('a lone Backspace and unrelated text are not delayed', () async {
+    final tv = _Field('ab');
+    await tv.insert('c');
+    tv.time += 1000;
+    await tv.run(1);
+    tv.time += 70;
+    await tv.run(1);
+    tv.time += 70;
+    await tv.insert('d');
+    expect(tv.slept, isEmpty);
+  });
+
+  test('separate backspaces keep the gap too', () async {
+    final tv = _Field('abc');
+    await tv.run(1);
+    await tv.run(1);
+    expect(tv.text, 'a');
+    expect(tv.gaps, [70]);
+  });
+
+  test('a closed sheet or another field during a wait ends the run', () async {
+    final tv = _Field('abcdef');
+    String? reason;
+    tv.onSleep = () {
+      if (tv.sent.length == 2) reason = deleteFieldChanged;
+    };
+    final result = await tv.run(5, stop: () => reason);
+    expect((result as TypeFailed).message, deleteFieldChanged);
+    expect(tv.text, 'abcd');
+  });
+
+  test('a lone Backspace still goes out after the sheet closes', () async {
+    final tv = _Field('abc');
+    await tv.run(1, stop: () => deleteKeyboardClosed);
+    await tv.run(1, stop: () => deleteKeyboardClosed);
+    expect(tv.text, 'a');
+  });
+
+  test('lost deletes are sent once more, one round only', () async {
+    final one = _Field('keep1234567890')..lose = {4};
+    await one.run(10);
+    expect((one.text, one.sent.length), ('keep', 11));
+    final two = _Field('keep1234567890')..lose = {4, 10};
+    await two.run(10);
+    expect((two.text, two.sent.length, two.gaps.last), ('keep', 12, 70));
+    final again = _Field('keep1234567890')..lose = {4, 11};
+    await again.run(10);
+    expect((again.text, again.sent.length), ('keep1', 11));
+  });
+
+  test('typing or a close during the settle ends the check', () async {
+    final typing = _Field('keep1234')..lose = {2};
+    var typed = false;
+    typing.onSleep = () => typed = typing.sent.length == 4;
+    await typing.run(4, followed: () => typed);
+    // Given up at the next look, not after the whole settle
+    expect((typing.sent.length, typing.slept.last), (4, 20));
+
+    final closing = _Field('keep1234')..lose = {2};
+    String? reason;
+    closing.onSleep = () {
+      if (closing.sent.length == 4) reason = deleteKeyboardClosed;
+    };
+    expect(await closing.run(4, stop: () => reason), isA<Typed>());
+    expect(closing.sent.length, 4);
+  });
+
+  test('nothing is sent when the field is not known before or after', () async {
+    for (final known in [0, 1]) {
+      final tv = _Field('keep1234')..lose = {2};
+      var asked = 0;
+      await tv.pacer.deleteOnTv(4,
+          stopReason: () => null, field: () => asked++ < known ? tv.field : null, send: tv.delete);
+      expect(tv.sent.length, 4);
+    }
+  });
+
+  test('only a certain shortfall counts', () {
+    const before = (length: 20, reports: 5, rises: 0);
+    int missed(int length, {int reports = 9, int rises = 0, int count = 10}) =>
+        missedDeletes(count, before, (length: length, reports: reports, rises: rises));
+    expect([missed(11), missed(12), missed(10)], [1, 2, 0]);
+    // Emoji take more than one unit each
+    expect(missed(4), 0);
+    // No report since, something else wrote, no drop at all, more than dropped calls explain
+    expect(missed(11, reports: 5), 0);
+    expect(missed(11, rises: 1), 0);
+    expect(missed(20, count: 2), 0);
+    expect(missed(13), 0);
+    expect(missedDeletes(10, before, null), 0);
+    // More deletes than the field had letters: only what is still there
+    expect(
+        missedDeletes(10, (length: 6, reports: 5, rises: 0), (length: 1, reports: 9, rises: 0)), 1);
   });
 
   test('the mode is remembered and starts as Type and send', () async {

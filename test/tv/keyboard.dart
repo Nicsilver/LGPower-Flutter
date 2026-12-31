@@ -578,6 +578,44 @@ void main() {
       expect(tv.payloadsFor(deleteUri), [for (var i = 0; i < 3; i++) {'count': 1}]);
     });
 
+    // As webOS 1.4: a delete under 50 ms after the last one is answered but not applied
+    test('a TV that drops close deletes ends up with what was meant', () async {
+      var text = 'keep1234567890';
+      Map<String, dynamic> report() => {
+            'type': 'response',
+            'payload': {'currentWidget': {'focus': true, 'surroundingTextLength': text.length}},
+          };
+      tv.keyboardPushes = [report()];
+      final since = Stopwatch();
+      var calls = 0;
+      var typedAfter = 0;
+      tv.replies[deleteUri] = (id) {
+        // The fourth is lost however long it waited, which only the length check can make good
+        final early = since.isRunning && since.elapsedMilliseconds < 50;
+        since
+          ..reset()
+          ..start();
+        if (++calls != 4 && !early) {
+          text = text.substring(0, text.length - 1);
+          tv.push(report());
+        }
+        return {'type': 'response', 'id': id, 'payload': {'returnValue': true}};
+      };
+      tv.insertTextReply = (id) {
+        typedAfter = since.elapsedMilliseconds;
+        return {'type': 'response', 'id': id, 'payload': {'returnValue': true}};
+      };
+      final client = tv.client(await _prefs());
+      final cancel = await client.watchKeyboard((_, _) {});
+      await _until(() => client.keyboardTextLength == text.length);
+      expect(await client.deleteCharacters(10, closed: () => false), isA<Typed>());
+      expect(text, 'keep');
+      expect(tv.payloadsFor(deleteUri), hasLength(11));
+      expect(await client.typeText('x'), isA<Typed>());
+      expect(typedAfter, greaterThanOrEqualTo(50));
+      cancel();
+    });
+
     test('a run of deletes ends when the keyboard closes', () async {
       final client = tv.client(await _prefs());
       final result = await client.deleteCharacters(5, closed: () => tv.payloadsFor(deleteUri).length == 2);
